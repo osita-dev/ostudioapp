@@ -1,0 +1,5 @@
+/* Tailwind v4: one entry import (Stage 12 — tokens live in ui/tokens.css).
+   No external font requests (Stage 14 rule 7: no network calls). */
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "./ui/tokens.css";
