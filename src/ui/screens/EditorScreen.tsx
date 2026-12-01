@@ -60,7 +60,7 @@ const EditorScreen = () => {
   };
 
   return (
-    <div className="flex min-h-dvh flex-col bg-editor text-editor-foreground">
+    <div className="flex h-dvh flex-col overflow-hidden bg-editor text-editor-foreground">
       <header className="flex items-center gap-1 px-3 pb-1 pt-[max(0.5rem,env(safe-area-inset-top))]">
         <button
           aria-label="Back"
@@ -85,10 +85,11 @@ const EditorScreen = () => {
         </button>
       </header>
 
-      {/* Light preview area (Stage 06): the 9:16 canvas centred on it. */}
+      {/* Light preview area (Stage 06): the 9:16 canvas centred on it.
+          min-h-0 lets this row shrink so the header and controls stay pinned. */}
       <div
         ref={previewRef}
-        className="relative flex flex-1 items-center justify-center overflow-hidden bg-preview-bg [&:fullscreen]:bg-black"
+        className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-preview-bg [&:fullscreen]:bg-black"
       >
         {status === "loading" && (
           <p

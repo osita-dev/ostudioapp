@@ -2,6 +2,45 @@
 
 All notable changes to O Studio, newest first. Format follows Keep a Changelog loosely.
 
+## [0.3.0] — 2026-12-01 — M2 Render and preview
+
+### Added
+
+- Stage 08 contract `src/engine/types.ts` plus a hand-written sample Project
+  (`src/engine/sampleProject.ts`): round-robin video-first slots, video slices capped at
+  `config.sample.videoSliceSec` (3 s), photo holds at `config.holds.photo.default` (3 s),
+  fade on every slot but the last, deterministic `id: "sample"` — no placeholder Project.
+- Presets (`src/presets/`): camera (push-in, photos only), transitions (fade), speed (1×)
+  and a registry — pure functions of time, tunables in `src/config.ts` (`presets` section).
+- `src/audio/previewGraph.ts`: Web Audio graph; the audio clock is the master clock
+  (Stage 09) with a gain ramp on play/pause.
+- `src/render/timeline.ts` (pure slot layout from Project), `mediaPool.ts` (≤3 videos,
+  pinned LRU, downscaled photo cache, failed-set, serialized loads), `stage.ts`
+  (Pixi v8.23.0 canvas: contain-fit × camera zoom, manual render, crossfade).
+- `src/render/previewPlayer.ts`: epoch-guarded play/pause/seek, tenths-of-a-second time
+  emission, drift re-seek once drift exceeds `config.playback.syncThresholdMs`.
+- `src/store/playerStore.ts` and `src/ui/screens/EditorScreen.tsx`: top bar
+  (back / help / Export), centred 9:16 canvas, play-pause, current/total time, fullscreen —
+  owner-scoped for M2 (timeline, tool row, undo-redo arrive at M9).
+- Entry path: import finishes → sample Project built from the imported clips → editor
+  opens (M6/M7 replace the sample builder later).
+
+### Changed
+
+- Import toast hoisted from HomeScreen to `App.tsx`, because after an import the landing
+  screen is now the editor.
+- Editor screen locked to the viewport (`h-dvh` + `min-h-0` preview row): header pinned
+  top, controls and time row pinned bottom, preview shrinks between them — owner-reported
+  fix; previously `min-h-dvh` let the column grow and the page scrolled.
+
+### Notes
+
+- Verification: lint clean, **50/50 unit tests**, build OK, **e2e 3/3** (import → editor →
+  Play advances time → Pause holds); editor captured at 390×844 against reference 223645
+  (header top, controls bottom, contained canvas, no scroll).
+- Help and Export buttons toast "later milestone" messages until M3.
+- Local e2e fixtures are silent, so audible sync proof is the owner's phone test.
+
 ## [0.2.1] — 2026-12-01 — pre-M2 correction round (reference-faithful UI)
 
 ### Added
@@ -102,9 +141,9 @@ All notable changes to O Studio, newest first. Format follows Keep a Changelog l
   sitemap.xml, "robots copy.txt", scaffold animations.
 - Unused packages not in the Stage 11 stack: @tanstack/react-query, react-router-dom,
   framer-motion, recharts, embla-carousel-react, react-day-picker, date-fns, input-otp, cmdk,
-  react-hook-form, @hookform/resolvers, react-resizable-panels, sonner, next-themes,
+  react-hook-form, @hookform/resolvers, react-resizable-panelss, sonner, next-themes,
   tailwindcss-animate, autoprefixer — plus the shadcn components that depended on them
-  (calendar, carousel, chart, command, form, input-otp, sonner, resizable).
+  (calendar, carousel, command, form, input-otp, sonner, resizable).
 
 ### Notes
 
