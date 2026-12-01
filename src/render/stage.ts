@@ -126,13 +126,9 @@ export async function createStage(
     renderFrame,
     destroy: () => {
       canvas.remove();
-<<<<<<< HEAD
-      app.destroy({ children: true }); // textures belong to the pool, not here
-=======
       // First arg: view options (false = leave the view to us, removed above).
       // Second: stage/container options — destroy the sprites, never the pool's textures.
       app.destroy(false, { children: true });
->>>>>>> 7ebfd1e (first commit)
     },
   };
 }

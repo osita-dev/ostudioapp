@@ -36,16 +36,11 @@ export class MediaPool {
   private failed = new Set<string>();
   private clock = 0;
   private queue: Promise<void> = Promise.resolve();
-<<<<<<< HEAD
-
-  constructor(private readonly audio: PreviewAudio) {}
-=======
   private readonly audio: PreviewAudio;
 
   constructor(audio: PreviewAudio) {
     this.audio = audio;
   }
->>>>>>> 7ebfd1e (first commit)
 
   has(id: string): boolean {
     return this.videos.has(id) || this.photos.has(id);
