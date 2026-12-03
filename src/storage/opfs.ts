@@ -60,3 +60,21 @@ export async function readOpfsFile(relativePath: string): Promise<Blob> {
   const handle = await dir.getFileHandle(fileName);
   return handle.getFile();
 }
+
+/**
+ * Open a streaming writer at a relative OPFS path (M3 export). createWritable()
+ * starts from an empty file, so every export overwrites the previous one. The
+ * file itself lives on disk while the encoder streams into it — export memory
+ * stays flat however long the video is (Stage 10 memory safety).
+ */
+export async function openOpfsWritable(relativePath: string): Promise<FileSystemWritableFileStream> {
+  const { dirs, fileName } = splitPath(relativePath);
+  const dir = await resolveDirectory(dirs, true);
+  const handle = await dir.getFileHandle(fileName, { create: true });
+  return handle.createWritable();
+}
+
+/** OPFS path of the finished export (M3): one slot, overwritten each run. */
+export function exportRelativePath(): string {
+  return "exports/latest.mp4";
+}

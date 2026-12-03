@@ -3,7 +3,9 @@
  * header — the All / Video / Photo filters sit at the top right (active one
  * red), the grid is full-bleed and square, and the bottom bar carries the
  * close (✕), the selected count the brief requires, and the single mint
- * "+ Add" confirm. While the batch imports, the grid is replaced by progress.
+ * "+ Add" confirm. While the batch imports — and then while each video is
+ * analysed for its usable part (M4) — the grid is replaced by progress with
+ * a Cancel button.
  */
 import { useEffect, useMemo } from "react";
 import { Check, Plus, X } from "lucide-react";
@@ -16,11 +18,13 @@ import { useAppStore } from "@/store/appStore";
 const PickerScreen = () => {
   const pending = useAppStore((s) => s.pending);
   const importing = useAppStore((s) => s.importing);
+  const analyzing = useAppStore((s) => s.analyzing);
   const tab = useAppStore((s) => s.pickerTab);
   const setPickerTab = useAppStore((s) => s.setPickerTab);
   const togglePending = useAppStore((s) => s.togglePending);
   const clearPending = useAppStore((s) => s.clearPending);
   const startImport = useAppStore((s) => s.startImport);
+  const cancelAnalysis = useAppStore((s) => s.cancelAnalysis);
 
   // Nothing to show (user cancelled mid-flow) — return home.
   useEffect(() => {
@@ -41,6 +45,25 @@ const PickerScreen = () => {
 
   const visible = filterByTab(pending, tab);
   const selectedCount = pending.filter((item) => item.selected).length;
+
+  // Two phases share one calm progress view: copying the files, then the
+  // analysis that finds each video's usable part (M4, Stage 07 progress +
+  // cancel). They never overlap, so one block covers both.
+  const busy = importing ?? analyzing;
+  const percent = importing
+    ? progressPercent(importing.done, importing.total)
+    : analyzing
+      ? ((analyzing.done + analyzing.fraction) / Math.max(1, analyzing.total)) * 100
+      : 0;
+  const label = importing
+    ? `Importing ${Math.min(importing.done + 1, importing.total)} of ${importing.total}${
+        importing.current ? ` — ${importing.current}` : ""
+      }`
+    : analyzing
+      ? `Finding best parts ${Math.min(analyzing.done + 1, analyzing.total)} of ${analyzing.total}${
+          analyzing.current ? ` — ${analyzing.current}` : ""
+        }`
+      : "";
 
   const cell = (item: (typeof pending)[number]) => {
     const url = urls.get(item.id);
@@ -76,19 +99,25 @@ const PickerScreen = () => {
 
   return (
     <div className="flex min-h-dvh flex-col bg-card">
-      {importing ? (
+      {busy ? (
         <div
           className="flex flex-1 flex-col items-center justify-center gap-4 px-6"
-          data-testid="import-progress"
+          data-testid={analyzing ? "analysis-progress" : "import-progress"}
         >
-          <Progress
-            value={progressPercent(importing.done, importing.total)}
-            className="w-full max-w-sm"
-          />
+          <Progress value={percent} className="w-full max-w-sm" />
           <p className="text-center text-sm text-muted-foreground" aria-live="polite">
-            Importing {Math.min(importing.done + 1, importing.total)} of {importing.total}
-            {importing.current ? ` — ${importing.current}` : ""}
+            {label}
           </p>
+          {analyzing && (
+            <Button
+              variant="outline"
+              onClick={cancelAnalysis}
+              className="h-10 rounded-full px-6"
+              data-testid="analysis-cancel"
+            >
+              Cancel
+            </Button>
+          )}
         </div>
       ) : (
         <>

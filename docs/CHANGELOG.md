@@ -2,6 +2,191 @@
 
 All notable changes to O Studio, newest first. Format follows Keep a Changelog loosely.
 
+## [0.6.0] — 2026-12-03 — M5 Music and beats
+
+### Added
+
+- Music drawer (Stage 06 screen 5 / Flow E, reference screenshot 021501): bottom sheet over
+  the dimmed editor with the track row (icon, filename, duration), a large BPM readout,
+  "N beats · M drops", the beat strip (energy curve + cyan beat markers + red drop
+  markers + audition playhead), transport (Play/time), Replace/Remove actions, and the
+  upload states — file row, progress with Cancel (Flow J: cancel detaches the track, a
+  beat failure keeps the track and shows a drawer toast). (`src/ui/components/MusicDrawer.tsx`.)
+- Beat detector (Stage 07) in pure `src/analysis/beats.ts`: streaming `EnergyExtractor`
+  (mono downmix → one-pole 150 Hz low-pass → hop mean power, peak-normalised) → onset
+  flux with adaptive threshold (median window ×2.5, floor, local maxima, 60 ms refractory)
+  → autocorrelation over the 60–200 BPM lag range with **raw sums** (the pair-count bias
+  prefers the fundamental octave over its harmonics) → parabolic lag refine → median
+  folded-IOI refine → least-squares grid fit ×2 (guards reject >10% jumps) → beats from
+  the phase grid; drops = bars rising ≥0.3× the loudest of the previous 4 bars, ≥2 bars
+  apart; `energyCurve` = mean-pooled full-band at 25 Hz.
+- `BeatMap` contract in `src/engine/types.ts` (Stage 08) + typed
+  `getBeatMap`/`putBeatMap` in `src/storage/db.ts`; the map caches beside
+  `MediaAnalysis` in the `analysis` store, so detection runs once per track.
+- `src/workers/analysis.worker.ts` gains the `analyzeBeats` job (decodes with
+  mediabunny `AudioSampleSink`, pure detector on plain data) and `src/analysis/client.ts`
+  gains `createBeatRunner` on the shared worker-runner factory.
+- Music state in `src/store/appStore.ts`: `musicTrack`/`beatMap`/`musicPhase`/
+  `musicFraction` with `uploadMusic`/`cancelMusic`/`removeMusic`; a new import batch
+  resets music, a failed replace keeps the old track.
+- Tool row in the editor (Stage 06 full row, arriving one milestone early): Music is
+  live, the other seven tools toast "arrives in a later milestone" (Help precedent;
+  completed through M9).
+- Config `beats` block (all DEFAULT, Stage 16 tuning): hop 10 ms, low-pass 150 Hz,
+  onset window 1 s ×2.5 with floor 0.01 and 60 ms refractory, 60–200 BPM, ≥4 onsets,
+  4 beats/bar, 4 bars back, drop rise 0.3 with ≥2-bar gap, 25 Hz curve, 96 display bars.
+- Audio as an import kind: `kindFromFile` classifies mp3/wav/m4a/ogg/aac/flac, the probe
+  gains `probeAudio`, the thumbnail step is skipped for audio, and `MediaItem` gets
+  `kind: "audio"` — the picker accept list still never shows audio files.
+
+### Tests
+
+- New: `tests/beats.test.ts` (7: 120/90/70 BPM grids land on every kick, drop position,
+  energy curve, silence, chunk-boundary determinism) sharing the known-BPM synth +
+  WAV encoder in `tests/helpers/kickTrack.ts`; e2e `tests/e2e/music.spec.ts` (2: a
+  known-BPM WAV uploads → BPM shown + ≥14 beat markers + BeatMap cached in IndexedDB;
+  replace with the 90 BPM drop track → drop marker + audition time advances + Remove
+  clears). Fixtures `music-120.wav` (8 s) and `music-90.wav` (12 s, bed steps up at bar
+  4) generated locally by `global-setup.ts` (Stage 15). Updated: `tests/config.test.ts`
+  (beats `toEqual`), `tests/metadata.test.ts` (audio kinds). **97 unit + 9 e2e, all
+  passing.**
+- Two detector bugs found and fixed by the known-BPM tests: a kick at t=0 missed (flux
+  seed + onset loop now start at 0) and `/(n−lag)` normalisation folding the octave
+  (60 BPM beat 120) — reverted to raw sums.
+
+### Notes
+
+- Verification: lint clean, **97/97 unit**, build OK (worker chunk 18.11 kB), **e2e 9/9**;
+  drawer captured at 414×896 (`Temp/opencode/shots/12-music-drawer.png`) against reference
+  021501 — dark sheet, track row with duration subtitle, marker strip.
+- Scope calls for owner sign-off: the full Stage 06 tool row landed with M5 (Music live);
+  beat markers live inside the drawer strip (the timeline music row is M9); music is
+  audible via the drawer audition — preview/export mixing arrives with M10.
+- M5 done-when is the owner's phone test: beats line up audibly on 5 varied tracks; the
+  local proof is the known-BPM fixture suite above.
+
+## [0.5.0] — 2026-12-03 — M4 Analysis and auto-trim
+
+### Added
+
+- Post-import analysis phase (FR-9, Stage 05 Flow A step 3): right after a batch
+  imports, each video's usable part is found with the Stage 07 rules and written to
+  the `analysis` IndexedDB store, so results are never computed twice. The picker's
+  progress view gains the phase ("Finding best parts 3 of 6 — file") with a Cancel
+  button (Stage 07 progress + cancel) — M6's length sheet becomes the surface this
+  waits behind once it exists. (`src/store/appStore.ts`, `src/ui/screens/PickerScreen.tsx`.)
+- `src/analysis/` (M4): `visualScore.ts` (Rec.709 gray, Laplacian-variance sharpness,
+  mean luma, neighbouring-sample motion), `audioScore.ts` (radix-2 FFT + rolling Hann
+  windows → per-bucket dBFS loudness and voice-band 300–3400 Hz energy ratio),
+  `scoring.ts` (config-driven 0..1 normalisers + combined window score), `windows.ts`
+  (sliding window = slice length, edge-trim, best-first sort with earliest-start tie
+  break, non-max suppression at half a window, 1 + 5 alternatives for shuffle),
+  `speech.ts` (hangover-merged speech ranges for M10 ducking), `pipeline.ts`
+  (cache-first `analyzeBatch` with injected store/runner, `CancelToken`, per-file
+  failures that continue — Flow J), `client.ts` (one Comlink worker per batch,
+  proxied progress, cancel flag, dispose).
+- `src/workers/analysis.worker.ts` (Stage 12 `workers/` entry): reads the OPFS copy
+  itself (messages carry ids and plain data only), decodes with mediabunny
+  (`VideoSampleSink` → tiny ~144 px OffscreenCanvas frames on the 0.33 s grid;
+  `AudioSampleSink` → interleaved f32 PCM), joins both passes on the grid and
+  returns a full `MediaAnalysis`. `worker.format: "es"` in `vite.config.ts` so the
+  worker's dynamic mediabunny import can code-split.
+- `MediaAnalysis` contract in `src/engine/types.ts` (Stage 08): samples hold RAW
+  metrics (sharp/luma/motion/loud/speech) so Stage 16 can retune scoring from cache
+  without re-decoding; windows sorted best-first; `peaks?` reserved for M10. Typed
+  `getAnalysis`/`putAnalysis` in `src/storage/db.ts`.
+- The sample project now starts every video at its analysed best window
+  (`sourceIn`/`sourceOut`, capped to the 3 s sample slice; head-slice fallback when
+  analysis is missing or failed) — `src/engine/sampleProject.ts`. Analysis failures
+  are non-blocking: the import completes and the toast adds "Could not analyse: …".
+- Config `analysis` block (all DEFAULT, Stage 16 tuning): scoring weights (sum 1),
+  `sharpRef`, luma band, motion curve (still/ideal/max), sound dB band + speech
+  boost, voice-band/ratio/loud gate/hangover/min-length, `windowAlternatives`,
+  `windowOverlapMax`, `fftSize` (power of two), `loudMinDb`.
+
+### Tests
+
+- New: `tests/analysisScoring.test.ts`, `tests/analysisWindows.test.ts`,
+  `tests/analysisPipeline.test.ts` (cache hit/miss, window-length change reuses the
+  sample array, Flow J, cancel up-front/mid-batch, progress sequence), e2e
+  `tests/e2e/analysis.spec.ts` (6 cached records with shape, sorted in-clip windows
+  and in-range sample values; analysis-phase Cancel never blocks the import).
+  Updated: `tests/config.test.ts` (exact analysis `toEqual` + weight-sum/power-of-two
+  checks), `tests/sampleProject.test.ts` (window → trim cases, deterministic with
+  analyses). 88 unit + 7 e2e, all passing.
+
+## [0.4.0] — 2026-12-03 — M3 Export
+
+### Added
+
+- Export sheet (Stage 06 screen 8 / Flow I, reference screenshot 223755): white EXPORT
+  card over the dimmed editor, then Resolution (720p/1080p), Frame Rate (30/60fps), static
+  Format (MP4) and Estimated size rows — owner decisions 2026-12-03: no 4K, MP4 only, the
+  white card starts the export. (`src/ui/components/ExportSheet.tsx`.)
+- Progress and done panels (no reference exists — owner-approved design): dark panel with
+  progress bar + percent + Cancel; then filename `O Studio YYYYMMDD-HHMM.mp4`, size, Save
+  (download) and Share — Share renders only when `navigator.canShare` accepts files.
+- `src/render/exportSchedule.ts`: pure frame-walk maths — `exportFrameCount` =
+  ceil(duration × fps), frame times, bitrate lookup, `estimateExportBytes` and
+  `formatBytes` in the reference's "20.2M" style.
+- `src/media/codecSupport.ts`: feature detection through mediabunny's `canEncodeVideo`
+  (`avc`) and `canEncodeAudio` — AAC preferred, Opus fallback; Flow J message when the
+  browser cannot export; the bitrate arrives as an argument (media never imports render).
+- `src/audio/offlineMix.ts`: offline mix for export (Stage 10 layer 5) — the original
+  sound of every video slot at the export sample rate, following preview's rule that only
+  the slot on screen sounds; balance drives the gain, null when muted or silent. Ducking
+  and music arrive with M10.
+- `src/storage/opfs.ts`: `openOpfsWritable` and `exportRelativePath` (`exports/latest.mp4`,
+  overwritten each run) — the encoder streams into OPFS so export memory stays flat.
+- `src/render/exportTextures.ts`: export texture provider — photos decode once at
+  `config.export.maxPhotoSidePx`, video frames come from mediabunny's sequential
+  `VideoSampleSink` (held + lookahead, the consumer closes every sample, `VideoSample.draw`
+  applies rotation/flip); `releaseExcept` keeps one clip in steady state and two across a
+  crossfade (Stage 10 budget).
+- `src/render/exportRenderer.ts`: frame walk → the same `renderFrame` preview uses → 2D
+  capture canvas (`preserveDrawingBuffer`) → mediabunny `Output` + `Mp4OutputFormat` +
+  `StreamTarget` over the OPFS writer; the mixed AudioBuffer is added before video
+  (Mediabunny's packet-buffering rule); `ExportCancelled` releases encoder, stream and
+  partial file; per-frame `onProgress`.
+- `src/store/exportStore.ts`: phases idle/checking/running/done/error, support check,
+  settings with live estimate, progress throttled to one render per percent, cancel flag,
+  best-effort wake lock, Save (blob download) and Share (file share sheet).
+- `src/store/playerStore.ts`: `pause()` — the preview pauses when the sheet opens.
+- Tests: **4 unit** (`tests/exportSchedule.test.ts` — frame counts, every offered
+  bitrate, estimate/format edge cases) and **2 Playwright** (`tests/e2e/export.spec.ts`):
+  the reference rows, switch to 720p, export → Save downloads a real MP4 whose bytes carry
+  `ftyp` + `avc1` + `mp4a` (audio track proven) under the `O Studio YYYYMMDD-HHMM.mp4`
+  name; cancel during a 60fps export returns to the sheet.
+- E2E fixtures now record an audible 440 Hz sine (AudioContext → MediaStreamDestination,
+  Chromium launch arg `--autoplay-policy=no-user-gesture-required`) so the export test can
+  assert a real audio track.
+
+### Changed
+
+- `src/render/stage.ts` refactored to `createStage(pool, { width, height, container?,
+  preserveDrawingBuffer? })` — one render function shared by preview and export (Stage 10:
+  one timeline, one render function); `StageTextureSource` makes `touch` optional (export
+  has no LRU).
+- `src/config.ts` export section: resolutions [720p, 1080p] (default 1080p), frame rates
+  [30, 60] (default 30), video bitrates 8/10/12/16 Mbps, audio 128 kbps at 48 kHz,
+  `maxPhotoSidePx` 4096, `revokeUrlDelayMs` 10000 — owner decisions plus FR-29; bitrates
+  are DEFAULT for the Stage 16 tune loop. `tests/config.test.ts` updated in step.
+- Editor Export button now pauses the preview and opens the sheet (was a "later
+  milestone" toast).
+
+### Notes
+
+- Verification: lint clean, **54/54 unit tests**, build OK, **e2e 5/5** (export 36.5 s
+  proves a real MP4 with audio; cancel 5.0 s); sheet, progress and done panels captured at
+  390×844 and compared against reference 223755 — card position, row pitch, divider
+  rhythm and the right-aligned value column match.
+- Chunk hygiene holds: the entry chunk carries no mediabunny (it loads lazily for probe,
+  codec check and export textures); the export walks frames sequentially with at most two
+  open decoders and releases every VideoSample/VideoFrame right after drawing (Stage 10
+  memory safety).
+- M3 done-when is the owner's phone test: the produced MP4 plays in the gallery with its
+  audio, and memory stays flat across a 60-second export.
+
 ## [0.3.0] — 2026-12-01 — M2 Render and preview
 
 ### Added

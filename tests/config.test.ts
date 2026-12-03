@@ -15,11 +15,26 @@ describe("config: values from the brief", () => {
     expect(config.preview).toEqual({ width: 405, height: 720 });
   });
 
-  it("export defaults are 1080x1920 at 30 fps (FR-29)", () => {
+  it("export: 1080p/720p at 30/60 fps, defaults 1080p30, AAC 128k at 48 kHz (FR-29, M3)", () => {
     expect(config.export).toEqual({
       defaultWidth: 1080,
       defaultHeight: 1920,
       defaultFps: 30,
+      resolutions: [
+        { label: "720p", width: 720, height: 1280 },
+        { label: "1080p", width: 1080, height: 1920 },
+      ],
+      fpsOptions: [30, 60],
+      videoBitratesBps: {
+        "720p30": 8_000_000,
+        "720p60": 10_000_000,
+        "1080p30": 12_000_000,
+        "1080p60": 16_000_000,
+      },
+      audioBitrateBps: 128_000,
+      audioSampleRate: 48000,
+      maxPhotoSidePx: 4096,
+      revokeUrlDelayMs: 10_000,
     });
   });
 
@@ -34,15 +49,66 @@ describe("config: values from the brief", () => {
     expect(config.holds.video).toEqual({ min: 1, max: 8 });
   });
 
-  it("analysis samples ~144 px every ~0.33 s and ignores 1 s edges (Stage 07)", () => {
+  it("analysis: Stage 07 sampling plus the M4 scoring and window values (Stage 07)", () => {
+    expect(config.analysis).toEqual({
+      sampleWidthPx: 144,
+      sampleIntervalSec: 0.33,
+      edgeTrimSec: 1,
+      windowAlternatives: 5,
+      windowOverlapMax: 0.5,
+      weights: { sharp: 0.4, luma: 0.2, motion: 0.2, sound: 0.2 },
+      sharpRef: 800,
+      luma: { fullMin: 64, fullMax: 192 },
+      motion: { ideal: 6, max: 30, still: 0.25 },
+      sound: { floorDb: -40, fullDb: -14, speechBoost: 0.35 },
+      speech: {
+        bandLoHz: 300,
+        bandHiHz: 3400,
+        ratioMin: 0.25,
+        loudFloorDb: -50,
+        minSec: 0.4,
+        hangoverSec: 0.5,
+      },
+      fftSize: 2048,
+      loudMinDb: -100,
+    });
+    // The brief names the first three; the rest are DEFAULT for Stage 16.
     expect(config.analysis.sampleWidthPx).toBe(144);
     expect(config.analysis.sampleIntervalSec).toBeCloseTo(0.33, 10);
     expect(config.analysis.edgeTrimSec).toBe(1);
+    const weights = config.analysis.weights;
+    expect(weights.sharp + weights.luma + weights.motion + weights.sound).toBeCloseTo(1, 10);
+    expect(config.analysis.fftSize).toBeGreaterThanOrEqual(256);
+    expect(config.analysis.fftSize & (config.analysis.fftSize - 1)).toBe(0); // power of two
   });
 
   it("default tempo grids are 120 and 70 BPM (Stage 07)", () => {
     expect(config.defaultBpm.energetic).toBe(120);
     expect(config.defaultBpm.cinematic).toBe(70);
+  });
+
+  it("beats: Stage 07 detection tunables, all DEFAULT for Stage 16 (M5)", () => {
+    expect(config.beats).toEqual({
+      hopSec: 0.01,
+      lowPassHz: 150,
+      onsetWindowSec: 1,
+      onsetFactor: 2.5,
+      onsetFloor: 0.01,
+      minGapSec: 0.06,
+      bpm: { min: 60, max: 200 },
+      minOnsets: 4,
+      beatsPerBar: 4,
+      barsBack: 4,
+      dropMinRise: 0.3,
+      dropMinGapBars: 2,
+      curvePointsPerSec: 25,
+      displayBars: 96,
+    });
+    // Sanity: a positive search range that brackets musical tempos, and a
+    // kick-band low-pass below the speech band (Stage 07 isolates kicks).
+    expect(config.beats.bpm.min).toBeLessThan(config.beats.bpm.max);
+    expect(config.beats.hopSec).toBeGreaterThan(0);
+    expect(config.beats.lowPassHz).toBeLessThan(config.analysis.speech.bandLoHz);
   });
 
   it("ducking: 25% level, 150 ms attack, 500 ms release (Stage 07)", () => {

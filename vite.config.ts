@@ -43,4 +43,9 @@ export default defineConfig({
       "@": path.resolve(__dirname, "./src"),
     },
   },
+  // The analysis worker dynamic-imports mediabunny, so it code-splits —
+  // worker chunks must be ES modules (IIFE cannot split) (M4, Stage 11).
+  worker: {
+    format: "es",
+  },
 })

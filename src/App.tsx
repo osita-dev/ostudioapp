@@ -22,12 +22,22 @@ const App = () => {
   useEffect(() => {
     if (!importResult) return;
     const skipped = importResult.failures.length;
+    const unanalyzed = importResult.analysisFailures.length;
+    const description = [
+      skipped > 0
+        ? `${skipped} skipped: ${importResult.failures.map((failure) => failure.name).join(", ")}`
+        : null,
+      unanalyzed > 0
+        ? `Could not analyse: ${importResult.analysisFailures
+            .map((failure) => failure.name)
+            .join(", ")}`
+        : null,
+    ]
+      .filter((part): part is string => part !== null)
+      .join(". ");
     toast({
       title: `${importResult.imported} item${importResult.imported === 1 ? "" : "s"} imported`,
-      description:
-        skipped > 0
-          ? `${skipped} skipped: ${importResult.failures.map((failure) => failure.name).join(", ")}`
-          : undefined,
+      description: description || undefined,
     });
     clearImportResult();
   }, [importResult, toast, clearImportResult]);

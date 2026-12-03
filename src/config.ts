@@ -20,11 +20,36 @@ export const config = {
     height: 720,
   },
 
-  /** Export defaults: 1080x1920 at 30 fps (FR-29, DEFAULT). */
+  /**
+   * Export (M3, FR-29): defaults 1080x1920 at 30 fps. The sheet offers the
+   * resolutions and frame rates the reference shows (720p/1080p, 30/60 fps;
+   * 4K is left out for mid-range phones — owner decision, 2026-12-03). Video
+   * bitrates feed both the encoder and the estimated-size row; audio is AAC
+   * (Opus fallback) at 128 kbps, 48 kHz. maxPhotoSidePx caps decoded export
+   * photos so huge stills cannot blow up export memory (Stage 10), and
+   * revokeUrlDelayMs releases the download object URL after Save (a download
+   * starts synchronously, so a short delay is safe). Bitrates are DEFAULT —
+   * tune in the Stage 16 loop.
+   */
   export: {
     defaultWidth: 1080,
     defaultHeight: 1920,
     defaultFps: 30,
+    resolutions: [
+      { label: "720p", width: 720, height: 1280 },
+      { label: "1080p", width: 1080, height: 1920 },
+    ],
+    fpsOptions: [30, 60],
+    videoBitratesBps: {
+      "720p30": 8_000_000,
+      "720p60": 10_000_000,
+      "1080p30": 12_000_000,
+      "1080p60": 16_000_000,
+    },
+    audioBitrateBps: 128_000,
+    audioSampleRate: 48000,
+    maxPhotoSidePx: 4096,
+    revokeUrlDelayMs: 10_000,
   },
 
   /**
@@ -48,13 +73,48 @@ export const config = {
   },
 
   /**
-   * Automatic trimming sampling (Stage 07, DEFAULT):
-   * sample a tiny frame (~144 px wide) every ~0.33 s, ignore the first and last 1 second.
+   * Automatic trimming (Stage 07, DEFAULT — every number here is tuned in
+   * the Stage 16 loop on real footage): sample a tiny frame (~144 px wide)
+   * every ~0.33 s, ignore the first and last 1 s, score each sample, slide a
+   * window the length of the slice needed and keep the highest-scoring one
+   * plus non-overlapping alternatives for shuffle.
+   * - weights: window score = weighted mean(sharp, luma, motion) over the
+   *   samples in the window + sound for the window; they sum to 1.
+   * - sharpRef: the Laplacian variance that scores 1.0 (log scale).
+   * - luma band: full score inside [fullMin, fullMax], falling to 0 at 0/255.
+   * - motion: a mean-abs-diff of `ideal` scores 1.0; a still frame scores
+   *   `still` ("none is boring"); anything at or past `max` scores 0 (shake).
+   * - sound: loudness band in dBFS from floor (silence) to full, plus a
+   *   bonus for voice-band energy inside the window (speech is content).
+   * - speech: voice band for the rough check, the energy ratio above which a
+   *   window counts as speech, the dBFS gate that keeps hiss out, and how
+   *   detected windows merge (hangover) and how short a range may be.
+   * - windowAlternatives / windowOverlapMax: extra windows shuffle may pick
+   *   and how far two kept windows may overlap (half a window by default).
+   * - fftSize: analysis FFT length for the voice-band energy check.
+   * - loudMinDb: floor the cached loudness is clamped to (-100 = silent).
    */
   analysis: {
     sampleWidthPx: 144,
     sampleIntervalSec: 0.33,
     edgeTrimSec: 1,
+    windowAlternatives: 5,
+    windowOverlapMax: 0.5,
+    weights: { sharp: 0.4, luma: 0.2, motion: 0.2, sound: 0.2 },
+    sharpRef: 800,
+    luma: { fullMin: 64, fullMax: 192 },
+    motion: { ideal: 6, max: 30, still: 0.25 },
+    sound: { floorDb: -40, fullDb: -14, speechBoost: 0.35 },
+    speech: {
+      bandLoHz: 300,
+      bandHiHz: 3400,
+      ratioMin: 0.25,
+      loudFloorDb: -50,
+      minSec: 0.4,
+      hangoverSec: 0.5,
+    },
+    fftSize: 2048,
+    loudMinDb: -100,
   },
 
   /**
@@ -64,6 +124,43 @@ export const config = {
   defaultBpm: {
     energetic: 120,
     cinematic: 70,
+  },
+
+  /**
+   * Beat detection (Stage 07, DEFAULT — tuned in the Stage 16 loop on real
+   * tracks): decode to mono, energy in short windows, onsets where the
+   * low-passed energy jumps (kicks), BPM by autocorrelation, beats snapped
+   * to a steady grid, drops where the bar energy rises most.
+   * - hopSec: length of the short energy windows.
+   * - lowPassHz: one-pole cutoff whose band isolates kicks for onsets.
+   * - onsetWindowSec / onsetFactor / onsetFloor: adaptive threshold =
+   *   median(flux over the window) × factor, never below the floor
+   *   (curves are normalised 0..1 first).
+   * - minGapSec: refractory between two onsets (one kick, one onset).
+   * - bpm: autocorrelation search range; minOnsets below which the track
+   *   counts as having no beats.
+   * - beatsPerBar / barsBack / dropMinRise / dropMinGapBars: a drop is a
+   *   bar whose mean energy rises over the previous `barsBack` bars by at
+   *   least `dropMinRise` of the track's loudest bar, at least
+   *   `dropMinGapBars` apart.
+   * - curvePointsPerSec: resolution of the stored energyCurve (display).
+   * - displayBars: bars drawn in the drawer's beat strip.
+   */
+  beats: {
+    hopSec: 0.01,
+    lowPassHz: 150,
+    onsetWindowSec: 1,
+    onsetFactor: 2.5,
+    onsetFloor: 0.01,
+    minGapSec: 0.06,
+    bpm: { min: 60, max: 200 },
+    minOnsets: 4,
+    beatsPerBar: 4,
+    barsBack: 4,
+    dropMinRise: 0.3,
+    dropMinGapBars: 2,
+    curvePointsPerSec: 25,
+    displayBars: 96,
   },
 
   /**

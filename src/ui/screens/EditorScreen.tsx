@@ -1,16 +1,47 @@
 /**
- * Editor (M2 slice, Stage 06 screen 5): top bar, the 9:16 preview canvas and
- * the playback controls. Everything below the controls — timeline, tool row,
- * undo/redo, slot drawers — arrives with M9; Export with M3. The canvas is
- * created by the player and appended here (StrictMode-safe: the effect
- * attaches and detaches cleanly), and all playback state comes from
- * playerStore (Stage 10: UI → store → player).
+ * Editor (M2 slice, Stage 06 screen 5): top bar, the 9:16 preview canvas,
+ * the playback controls and the tool row. The tool row lands here with M5
+ * for Music (Flow G); the other tools toast until their drawers arrive with
+ * M9, which also brings the timeline, trim handles, slot panels and
+ * undo/redo. Export arrived with M3. The canvas is created by the player
+ * and appended here (StrictMode-safe: the effect attaches and detaches
+ * cleanly), and all playback state comes from playerStore (Stage 10: UI →
+ * store → player).
  */
-import { useEffect, useRef } from "react";
-import { ArrowLeft, CircleHelp, Maximize, Pause, Play } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import {
+  ArrowLeft,
+  CircleHelp,
+  Frame,
+  Gauge,
+  Maximize,
+  Music as MusicIcon,
+  Palette,
+  Pause,
+  Play,
+  Shuffle,
+  Sparkles,
+  Type,
+  Volume2,
+} from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useAppStore } from "@/store/appStore";
+import { useExportStore } from "@/store/exportStore";
 import { usePlayerStore } from "@/store/playerStore";
+import ExportSheet from "@/ui/components/ExportSheet";
+import MusicDrawer from "@/ui/components/MusicDrawer";
+
+/** Stage 06 tool row: each tool opens a bottom drawer. */
+const TOOLS = [
+  { id: "style", label: "Style", icon: Palette },
+  { id: "shuffle", label: "Shuffle", icon: Shuffle },
+  { id: "music", label: "Music", icon: MusicIcon },
+  { id: "sound", label: "Sound", icon: Volume2 },
+  { id: "text", label: "Text", icon: Type },
+  { id: "canvas", label: "Canvas", icon: Frame },
+  { id: "effects", label: "Effects", icon: Sparkles },
+  { id: "speed", label: "Speed", icon: Gauge },
+] as const;
 
 /** "0:07.3" — the reference shows one decimal (screenshot 223645). */
 function formatTime(seconds: number): string {
@@ -32,7 +63,11 @@ const EditorScreen = () => {
   const error = usePlayerStore((s) => s.error);
   const attach = usePlayerStore((s) => s.attach);
   const toggle = usePlayerStore((s) => s.toggle);
+  const pause = usePlayerStore((s) => s.pause);
   const destroy = usePlayerStore((s) => s.destroy);
+  const exportOpen = useExportStore((s) => s.open);
+  const openExport = useExportStore((s) => s.openSheet);
+  const [musicOpen, setMusicOpen] = useState(false);
 
   const previewRef = useRef<HTMLDivElement>(null);
   const playing = status === "playing";
@@ -46,6 +81,17 @@ const EditorScreen = () => {
   }, [project, previewMedia, attach, destroy]);
 
   const leave = () => setScreen("home");
+
+  // Music opens its drawer with the preview paused (M5: the drawer auditions
+  // the track itself); the other tools toast until M9 lands their drawers.
+  const openTool = (id: string, label: string) => {
+    if (id === "music") {
+      pause();
+      setMusicOpen(true);
+    } else {
+      toast({ title: `${label} arrives in a later milestone.` });
+    }
+  };
 
   const toggleFullscreen = () => {
     const element = previewRef.current;
@@ -78,7 +124,10 @@ const EditorScreen = () => {
         </button>
         <button
           aria-label="Export"
-          onClick={() => toast({ title: "Export arrives in the next milestone." })}
+          onClick={() => {
+            pause(); // the sheet opens on a paused preview (M3)
+            openExport();
+          }}
           className="ml-auto rounded-full px-3 py-1.5 text-sm font-semibold transition active:scale-95"
         >
           Export
@@ -129,10 +178,33 @@ const EditorScreen = () => {
         </button>
       </div>
 
-      <div className="flex justify-between px-5 pb-[max(1rem,env(safe-area-inset-bottom))] text-sm tabular-nums text-editor-foreground/80">
+      <div className="flex justify-between px-5 pb-2 text-sm tabular-nums text-editor-foreground/80">
         <span data-testid="preview-time">{formatTime(time)}</span>
         <span>{formatTime(duration)}</span>
       </div>
+
+      {/* Tool row (Stage 06): Music is live (M5); the rest join in M9. */}
+      <div
+        data-testid="tool-row"
+        className="grid grid-cols-8 gap-1 px-2 pb-1"
+      >
+        {TOOLS.map(({ id, label, icon: Icon }) => (
+          <button
+            key={id}
+            data-testid={`tool-${id}`}
+            onClick={() => openTool(id, label)}
+            className="flex flex-col items-center gap-1 rounded-lg py-2 transition active:scale-95 active:bg-white/10"
+          >
+            <Icon className="h-5 w-5" aria-hidden />
+            <span className="text-[10px] leading-none text-editor-foreground/80">{label}</span>
+          </button>
+        ))}
+      </div>
+
+      <div className="pb-[max(0.5rem,env(safe-area-inset-bottom))]" />
+
+      {exportOpen && <ExportSheet />}
+      {musicOpen && <MusicDrawer onClose={() => setMusicOpen(false)} />}
     </div>
   );
 };

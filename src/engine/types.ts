@@ -43,6 +43,70 @@ export interface TextItem {
   color: string;
 }
 
+/**
+ * One scored sample of a video (Stage 07 rules, Stage 08 data model). Values
+ * are RAW metrics, not scores: the normalisation lives in config and
+ * `analysis/scoring`, so Stage 16 can retune the scoring from the cached
+ * samples without decoding the footage again.
+ */
+export interface AnalysisSample {
+  /** Sample time in seconds (the ~0.33 s grid). */
+  t: number;
+  /** Variance of a Laplacian over the tiny (~144 px) frame; low = blurry. */
+  sharp: number;
+  /** Mean luma of the frame, 0..255. */
+  luma: number;
+  /** Mean absolute difference from the previous sample, 0..255. */
+  motion: number;
+  /** Loudness of the audio window in dBFS, clamped to -100..0 (-100 = silent). */
+  loud: number;
+  /** Energy inside the voice band as a fraction of total energy, 0..1. */
+  speech: number;
+}
+
+/** A scored stretch of a clip; windows are sorted best-first (Stage 07). */
+export interface AnalysisWindow {
+  start: number;
+  end: number;
+  score: number;
+}
+
+/** A stretch of the clip that likely contains speech (Stage 07 voice band). */
+export interface SpeechRange {
+  start: number;
+  end: number;
+}
+
+/** Result of rule-based analysis, cached per media id (Stage 08). */
+export interface MediaAnalysis {
+  mediaId: string;
+  samples: AnalysisSample[];
+  /** Best windows first; the next best are shuffle alternatives (Stage 07). */
+  windows: AnalysisWindow[];
+  speechRanges: SpeechRange[];
+  /** Waveform peaks — filled in when the sound row lands (M10). */
+  peaks?: number[];
+}
+
+/**
+ * Result of beat detection for one music file (Stage 08), cached per media
+ * id in the analysis store next to MediaAnalysis. Times are seconds from the
+ * start of the track; energyCurve is normalised 0..1 for the waveform row.
+ */
+export interface BeatMap {
+  mediaId: string;
+  /** Beats per minute after snapping to the steady grid (Stage 07). */
+  bpm: number;
+  /** Grid beat times across the track (Stage 07: snapped to a steady grid). */
+  beats: number[];
+  /** Onset times where the energy jumped (kicks isolated by the low-pass). */
+  onsets: number[];
+  /** Bar starts where the energy rose most against the preceding bars. */
+  drops: number[];
+  /** Normalised full-band energy at config.beats.curvePointsPerSec. */
+  energyCurve: number[];
+}
+
 export interface Project {
   version: number;
   id: string;

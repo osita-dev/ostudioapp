@@ -84,7 +84,11 @@ export class PreviewPlayer {
         import("./mediaPool"),
       ]);
       const pool = new MediaPool(this.audio);
-      const stage = await createStage(container, pool);
+      const stage = await createStage(pool, {
+        width: config.preview.width,
+        height: config.preview.height,
+        container,
+      });
       if (epoch !== this.epoch) {
         // destroy() ran while we were loading — clean up and leave.
         stage.destroy();

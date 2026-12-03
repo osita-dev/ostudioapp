@@ -1,24 +1,46 @@
 /**
- * Pixi preview stage (M2, Stage 10 layer 4): one render function that takes a
- * Project and a time and draws that frame — the same frame export will read
- * later (Stage 10: "one timeline, one render function"). Contains each slot
- * inside the 9:16 canvas, applies the camera preset, and crossfades the
- * outgoing slot using the transition preset (Stage 07: effects and transitions
- * are pure functions of time).
+ * Pixi stage (M2/M3, Stage 10 layer 4): one render function that takes a
+ * Project and a time and draws that frame — the same frame export reads back
+ * (Stage 10: "one timeline, one render function"). Contains each slot inside
+ * the 9:16 canvas, applies the camera preset, and crossfades the outgoing
+ * slot using the transition preset (Stage 07: effects and transitions are
+ * pure functions of time).
  *
- * Rendering is manual: the player's audio-clock loop calls renderFrame, so
- * picture and sound stay on one clock (Stage 07).
+ * Two configurations share this code: preview appends the canvas to a
+ * container at preview size; export creates it offscreen at full export
+ * size with preserveDrawingBuffer so each finished frame can be copied into
+ * the encoder's capture canvas (WebGL buffers are not guaranteed readable
+ * otherwise).
+ *
+ * Rendering is manual: the player's audio-clock loop (preview) or the frame
+ * walk (export) calls renderFrame, so picture and sound stay on one clock
+ * (Stage 07).
  */
 import { Application, Container, Sprite, Texture } from "pixi.js";
-import { config } from "@/config";
 import type { Project, Slot } from "@/engine/types";
 import { resolveCamera, resolveTransition } from "@/presets/registry";
 import { activeSlotIndex, transitionOverlap } from "./timeline";
-import type { MediaPool } from "./mediaPool";
+
+/** What the stage reads from a texture provider — MediaPool or ExportTextures. */
+export interface StageTextureSource {
+  getTexture(id: string): Texture | null;
+  /** Optional recency hook: preview's bounded pool uses it, export does not. */
+  touch?(id: string): void;
+}
 
 export interface StageRenderer {
   renderFrame(project: Project, time: number): void;
+  canvas: HTMLCanvasElement;
   destroy(): void;
+}
+
+export interface StageOptions {
+  width: number;
+  height: number;
+  /** Preview appends the canvas here; export renders offscreen without one. */
+  container?: HTMLElement;
+  /** Export reads frames back — keep the drawing buffer between renders. */
+  preserveDrawingBuffer?: boolean;
 }
 
 /** Letterbox colour: the light preview token from tokens.css (Stage 06). */
@@ -30,23 +52,29 @@ function previewBackgroundColor(): string {
 }
 
 export async function createStage(
-  container: HTMLElement,
-  pool: MediaPool,
+  pool: StageTextureSource,
+  options: StageOptions,
 ): Promise<StageRenderer> {
   const app = new Application();
   await app.init({
-    width: config.preview.width,
-    height: config.preview.height,
+    width: options.width,
+    height: options.height,
     background: previewBackgroundColor(),
     antialias: true,
+    // Export passes true so drawImage can read each frame back; preview does
+    // not need it and keeps the faster default.
+    preserveDrawingBuffer: options.preserveDrawingBuffer ?? false,
+    resolution: 1, // exact export pixels — never scaled by devicePixelRatio
   });
-  app.ticker.stop(); // the player's audio-clock loop renders, not the ticker
+  app.ticker.stop(); // the caller's clock renders, not the ticker
 
   const canvas = app.canvas;
-  canvas.style.display = "block";
-  canvas.style.maxWidth = "100%";
-  canvas.style.maxHeight = "100%";
-  container.appendChild(canvas);
+  if (options.container) {
+    canvas.style.display = "block";
+    canvas.style.maxWidth = "100%";
+    canvas.style.maxHeight = "100%";
+    options.container.appendChild(canvas);
+  }
 
   // Two sprites only: the outgoing slot beneath, the incoming slot above.
   // Stage 10 allows Containers (not Sprites) as parents in Pixi v8.
@@ -69,7 +97,7 @@ export async function createStage(
       sprite.visible = false;
       return;
     }
-    pool.touch(slot.mediaId);
+    pool.touch?.(slot.mediaId);
     // Contain fit (fill: "none" — whole frame visible, letterboxed by the
     // background). fill: "blur" arrives with M7's builder; every M2 slot is "none".
     const fit = Math.min(width / texture.orig.width, height / texture.orig.height);
@@ -124,6 +152,7 @@ export async function createStage(
 
   return {
     renderFrame,
+    canvas,
     destroy: () => {
       canvas.remove();
       // First arg: view options (false = leave the view to us, removed above).

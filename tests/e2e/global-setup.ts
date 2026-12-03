@@ -1,14 +1,19 @@
 /**
- * Generates the 20 mixed fixtures for the M1 import test — everything is
- * produced locally, nothing is downloaded (Stage 14 rule 7):
+ * Generates the fixtures for the M1 import test and the M5 beat test —
+ * everything is produced locally, nothing is downloaded (Stage 14 rule 7):
  *   14 PNG photos (one carrying EXIF, one recorded date via eXIf)
- *   6 short WebM videos recorded by Chromium with MediaRecorder
+ *   6 short WebM videos (moving picture + a 440 Hz sine) recorded by
+ *   Chromium with MediaRecorder — the audio lets the M3 export test prove
+ *   the produced MP4 carries a real audio track
+ *   2 WAV tracks with an exact tempo (kicks on a known BPM grid) for the
+ *   M5 beat detector (Stage 15)
  */
 import { chromium } from "@playwright/test";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { encodePng, pngChunk, type PixelFn } from "../../scripts/lib/png";
 import { dateTimeOriginalChunk } from "../helpers/exif-png";
+import { encodeWav, SAMPLE_RATE, synthesizeKicks } from "../helpers/kickTrack";
 
 const FIXTURES = join(process.cwd(), "tests", "fixtures");
 const PHOTO_COUNT = 14;
@@ -78,7 +83,19 @@ async function recordVideo(page: import("@playwright/test").Page, hue: number): 
     if (!ctx) throw new Error("no 2d context");
 
     const stream = canvas.captureStream(30);
-    const recorder = new MediaRecorder(stream);
+    // One audible sine per fixture: the M3 export test must be able to find a
+    // real audio track in the produced MP4 (owner's gallery test covers real clips).
+    const audio = new AudioContext();
+    const oscillator = audio.createOscillator();
+    const destination = audio.createMediaStreamDestination();
+    oscillator.frequency.value = 440;
+    oscillator.connect(destination);
+    oscillator.start();
+    const combined = new MediaStream([
+      ...stream.getVideoTracks(),
+      ...destination.stream.getAudioTracks(),
+    ]);
+    const recorder = new MediaRecorder(combined);
     const chunks: Blob[] = [];
     recorder.ondataavailable = (event) => {
       if (event.data.size > 0) chunks.push(event.data);
@@ -100,6 +117,8 @@ async function recordVideo(page: import("@playwright/test").Page, hue: number): 
     }
     recorder.stop();
     await stopped;
+    oscillator.stop();
+    await audio.close();
 
     const bytes = new Uint8Array(await new Blob(chunks, { type: "video/webm" }).arrayBuffer());
     let binary = "";
@@ -122,7 +141,11 @@ async function writeVideos(): Promise<void> {
     return;
   }
 
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({
+    // Let the fixture oscillator run without a gesture, so the recorded
+    // videos carry an audible track (M3's export test listens for it).
+    args: ["--autoplay-policy=no-user-gesture-required"],
+  });
   try {
     const page = await browser.newPage();
     for (const index of missing) {
@@ -136,8 +159,29 @@ async function writeVideos(): Promise<void> {
   }
 }
 
+/**
+ * Known-BPM WAV tracks for the M5 beat test: kicks on an exact grid, and
+ * the 90 BPM track steps its noise bed up at bar 4 so there is a drop to
+ * mark. 16-bit PCM mono — both decodeAudioData and mediabunny read it.
+ */
+function writeMusic(): void {
+  const specs: { file: string; bpm: number; seconds: number; bed: (t: number) => number }[] = [
+    { file: "music-120.wav", bpm: 120, seconds: 8, bed: () => 0.01 },
+    // Bar 4 at 90 BPM starts at 4 × 4 × 60/90 = 10.667 s.
+    { file: "music-90.wav", bpm: 90, seconds: 12, bed: (t) => (t < 10.6667 ? 0.005 : 0.5) },
+  ];
+  for (const spec of specs) {
+    const file = join(FIXTURES, spec.file);
+    if (existsSync(file)) continue;
+    const samples = synthesizeKicks(spec);
+    writeFileSync(file, encodeWav(samples, SAMPLE_RATE));
+    console.log(`fixtures: ${spec.file} written`);
+  }
+}
+
 export default async function globalSetup(): Promise<void> {
   mkdirSync(FIXTURES, { recursive: true });
   writePhotos();
+  writeMusic();
   await writeVideos();
 }

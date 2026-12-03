@@ -4,12 +4,13 @@
  * engine lands in M7; until then the projects store holds it untyped.
  */
 import { openDB, type DBSchema, type IDBPDatabase } from "idb";
+import type { BeatMap, MediaAnalysis } from "@/engine/types";
 
 /** Stage 08 MediaItem — one imported file's record. */
 export interface MediaItem {
   /** nanoid */
   id: string;
-  kind: "photo" | "video";
+  kind: "photo" | "video" | "audio";
   name: string;
   /** Copy of the file in OPFS, relative to the OPFS root. */
   opfsPath: string;
@@ -75,4 +76,33 @@ export async function putThumbnail(key: string, blob: Blob): Promise<void> {
 export async function getThumbnail(key: string): Promise<Blob | undefined> {
   const db = await getDb();
   return db.get("thumbnails", key);
+}
+
+/**
+ * Cached analysis for one media id (M4, Stage 08: results are cached per
+ * file so they are never computed twice). The store value stays `unknown`
+ * because M5 adds BeatMap records to the same store.
+ */
+export async function getAnalysis(mediaId: string): Promise<MediaAnalysis | undefined> {
+  const db = await getDb();
+  return (await db.get("analysis", mediaId)) as MediaAnalysis | undefined;
+}
+
+export async function putAnalysis(analysis: MediaAnalysis): Promise<void> {
+  const db = await getDb();
+  await db.put("analysis", analysis);
+}
+
+/**
+ * Cached beat map for one music file (M5, Stage 08: BeatMap lives in the
+ * analysis store beside MediaAnalysis, keyed by mediaId).
+ */
+export async function getBeatMap(mediaId: string): Promise<BeatMap | undefined> {
+  const db = await getDb();
+  return (await db.get("analysis", mediaId)) as BeatMap | undefined;
+}
+
+export async function putBeatMap(beatMap: BeatMap): Promise<void> {
+  const db = await getDb();
+  await db.put("analysis", beatMap);
 }

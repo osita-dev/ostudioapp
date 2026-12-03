@@ -17,21 +17,24 @@ export async function importFile(file: File): Promise<MediaItem> {
   // Probe first: never copy a file we cannot read.
   const probed = await probeFile(file);
 
-  const thumbnailKey = `${id}.jpg`;
+  const thumbnailKey = probed.kind === "audio" ? "" : `${id}.jpg`;
   const opfsPath = mediaRelativePath(opfsFileName(id, file.name));
 
   await writeOpfsFile(opfsPath, file);
 
   try {
-    // Thumbnail is best effort — an item without one still imports.
-    try {
-      const thumb =
-        probed.kind === "photo"
-          ? await createPhotoThumbnail(file)
-          : await createVideoThumbnail(file);
-      if (thumb) await putThumbnail(thumbnailKey, thumb);
-    } catch {
-      // recorded without a thumbnail blob
+    // Thumbnail is best effort — an item without one still imports. Music
+    // has no picture (Stage 08: duration 0 photos, audio keeps no still).
+    if (probed.kind !== "audio") {
+      try {
+        const thumb =
+          probed.kind === "photo"
+            ? await createPhotoThumbnail(file)
+            : await createVideoThumbnail(file);
+        if (thumb) await putThumbnail(thumbnailKey, thumb);
+      } catch {
+        // recorded without a thumbnail blob
+      }
     }
 
     const item: MediaItem = {

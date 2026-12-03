@@ -20,6 +20,15 @@ describe("kindFromFile (FR-1: photos and videos are valid)", () => {
     expect(kindFromFile("video.MOV", "")).toBe("video");
   });
 
+  it("classifies music uploads as audio (M5, Stage 08 kind 'audio')", () => {
+    expect(kindFromFile("track.mp3", "audio/mpeg")).toBe("audio");
+    expect(kindFromFile("track.wav", "")).toBe("audio");
+    expect(kindFromFile("track.M4A", "")).toBe("audio");
+    expect(kindFromFile("track.ogg", "audio/ogg")).toBe("audio");
+    // The picker never sees audio: its accept list is image/*,video/*.
+    expect(kindFromFile("track.mp3", "application/octet-stream")).toBe("audio");
+  });
+
   it("rejects unsupported files", () => {
     expect(kindFromFile("notes.txt", "")).toBeNull();
     expect(kindFromFile("archive.zip", "application/zip")).toBeNull();

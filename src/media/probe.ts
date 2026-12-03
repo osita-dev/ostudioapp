@@ -29,7 +29,7 @@ export async function probeFile(file: File): Promise<ProbedMedia> {
   if (!kind) {
     throw new Error(`unsupported file type (${file.type || file.name})`);
   }
-  return kind === "photo" ? probePhoto(file) : probeVideo(file);
+  return kind === "photo" ? probePhoto(file) : kind === "audio" ? probeAudio(file) : probeVideo(file);
 }
 
 async function probePhoto(file: File): Promise<ProbedMedia> {
@@ -98,4 +98,27 @@ async function readContainerDate(input: Input): Promise<Date | null> {
   } catch {
     return null; // container without a creation date
   }
+}
+
+/** Uploaded music (M5): duration from the container, no picture (Stage 08). */
+async function probeAudio(file: File): Promise<ProbedMedia> {
+  const { ALL_FORMATS, BlobSource, Input } = await import("mediabunny");
+  const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(file) });
+  if (!(await input.canRead())) {
+    throw new Error(`unreadable audio file (${file.name})`);
+  }
+  const audioTrack = await input.getPrimaryAudioTrack();
+  if (!audioTrack) {
+    throw new Error(`no audio track (${file.name})`);
+  }
+  const metadataDuration = await input.getDurationFromMetadata();
+  const duration = metadataDuration ?? (await input.computeDuration());
+  return {
+    kind: "audio",
+    duration: Number.isFinite(duration) && duration > 0 ? duration : 0,
+    width: 0,
+    height: 0,
+    hasAudio: true,
+    capturedAt: resolveCapturedAt({ lastModified: file.lastModified }),
+  };
 }

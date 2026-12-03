@@ -17,6 +17,7 @@ let player: PreviewPlayer | null = null;
 interface PlayerStore extends PlayerSnapshot {
   attach(container: HTMLElement, project: Project, media: PoolItem[]): Promise<void>;
   toggle(): Promise<void>;
+  pause(): void;
   destroy(): void;
 }
 
@@ -31,6 +32,11 @@ export const usePlayerStore = create<PlayerStore>((set) => ({
     if (!player) return;
     if (usePlayerStore.getState().status === "playing") player.pause();
     else await player.play();
+  },
+  pause: () => {
+    // The export sheet opens on a paused preview (M3): nothing moves behind
+    // the dimmed backdrop while the sheet is up.
+    player?.pause();
   },
   destroy: () => {
     player?.destroy();
