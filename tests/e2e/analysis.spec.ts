@@ -7,7 +7,7 @@
  * ever blocking the import (Stage 07 progress + cancel, Flow J).
  */
 import { expect, test, type Page } from "@playwright/test";
-import { fixtureFiles } from "./fixtures";
+import { confirmLength, fixtureFiles } from "./fixtures";
 
 interface MediaRecord {
   id: string;
@@ -51,12 +51,13 @@ async function readStores(
   });
 }
 
-/** Import the full 20-file fixture batch and wait for the toast. */
+/** Import the full 20-file fixture batch: length sheet first, then the toast. */
 async function importFixtures(page: Page, files: string[]): Promise<void> {
   await page.goto("/");
   await page.locator('input[type="file"]').setInputFiles(files);
   await expect(page.getByText(`${files.length} selected`)).toBeVisible();
   await page.getByRole("button", { name: "Add", exact: true }).click();
+  await confirmLength(page);
   await expect(page.getByText(`${files.length} items imported`, { exact: true })).toBeVisible({
     timeout: 90_000,
   });
@@ -128,7 +129,8 @@ test("the analysis phase shows progress with Cancel and never blocks the import"
   await page.getByRole("button", { name: "Add", exact: true }).click();
 
   // Click Cancel as soon as the phase appears; if the batch finished first,
-  // the cache test above already proved the phase ran.
+  // the cache test above already proved the phase ran. The length sheet's dim
+  // is pointer-events-none, so Cancel stays clickable underneath it (M4).
   let clicked = false;
   try {
     await expect(page.getByTestId("analysis-progress")).toBeVisible({ timeout: 8_000 });
@@ -139,6 +141,7 @@ test("the analysis phase shows progress with Cancel and never blocks the import"
     // analysis finished before the click — nothing to cancel
   }
 
+  await confirmLength(page);
   await expect(page.getByText(`${fixtures.all.length} items imported`, { exact: true })).toBeVisible({
     timeout: 90_000,
   });

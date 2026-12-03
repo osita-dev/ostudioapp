@@ -42,11 +42,17 @@ describe("config: values from the brief", () => {
     expect(config.length.optionsSeconds).toEqual([30, 60, 90, 120]);
     expect(config.length.shortOptionsSeconds).toEqual([10, 15]);
     expect(config.length.maxSeconds).toBe(120);
+    // M6: the FR-6 "very little footage" threshold and the plain-pick fit
+    // mode are ours (the brief fixes only the suggestion defaults).
+    expect(config.length.shortDefaultMaxSeconds).toBe(15);
+    expect(config.length.defaultFitMode).toBe("best");
   });
 
-  it("holds: photo 2/3/5 s, video 1..8 s (Stage 07)", () => {
+  it("holds: photo 2/3/5 s, video 1/3/8 s (Stage 07)", () => {
     expect(config.holds.photo).toEqual({ min: 2, default: 3, max: 5 });
-    expect(config.holds.video).toEqual({ min: 1, max: 8 });
+    // video.default is ours: the brief gives no video default for Auto's
+    // "sum of default holds" (M6 call, DEFAULT 3 s — Stage 16 tunes).
+    expect(config.holds.video).toEqual({ min: 1, default: 3, max: 8 });
   });
 
   it("analysis: Stage 07 sampling plus the M4 scoring and window values (Stage 07)", () => {

@@ -8,7 +8,7 @@
  */
 import { expect, test, type Page } from "@playwright/test";
 import { join } from "node:path";
-import { fixtureFiles } from "./fixtures";
+import { confirmLength, fixtureFiles } from "./fixtures";
 
 const FIXTURES = join(process.cwd(), "tests", "fixtures");
 const MUSIC_120 = join(FIXTURES, "music-120.wav");
@@ -30,6 +30,7 @@ async function openEditor(page: Page): Promise<void> {
   await page.locator('input[type="file"]').setInputFiles(photos);
   await expect(page.getByText(`${photos.length} selected`)).toBeVisible();
   await page.getByRole("button", { name: "Add", exact: true }).click();
+  await confirmLength(page); // M6: Build on the length sheet continues the batch
   await expect(page.getByText(`${photos.length} items imported`, { exact: true })).toBeVisible({
     timeout: 60_000,
   });

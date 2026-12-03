@@ -2,6 +2,68 @@
 
 All notable changes to O Studio, newest first. Format follows Keep a Changelog loosely.
 
+## [0.7.0] — 2026-12-03 — M6 Fitting and length UI
+
+### Added
+
+- Length sheet (Stage 06 screen 3 / Flow A step 4; no reference screenshot exists for this
+  screen, so it follows the brief's spec in our established dark-sheet look): bottom sheet
+  over the dimmed picker with the length dropdown (Auto first, FR-4), greyed options that
+  keep their note (FR-5), the three suggestions with the first pre-selected (FR-7/FR-8,
+  Flow B/C), and a single Build button. The dim is `pointer-events-none`, so the analysis
+  phase's Cancel stays reachable behind the sheet (M4 contract, FR-10: analysis runs
+  while the user picks). (`src/ui/components/LengthSheet.tsx`.)
+- Pure fitting rules in `src/engine/fitting.ts` (Stage 12): `fittingRange` (Stage 07
+  sums — photo 2/3/5 s, video 1/3/8 s), `autoSeconds` (sum of default holds capped at
+  2:00 — always valid, even when every fixed option is greyed), `lengthOptions` (FR-4
+  list with FR-6 shorts at the top for very little footage, FR-5 notes including the
+  brief's example copy "That's a lot of clips for N seconds. Try X or remove some."),
+  FR-7 rows (fit / reuse / stretch) and FR-8 rows (best / all / a longer length, the
+  next enabled one), and `applyChoice` (fitMode rows keep the tapped length; "Try a
+  longer length" switches to the next enabled length instead). Labels follow FR-4
+  exactly: 30s, **60s**, 1:30, 2:00.
+- Flow A wiring in `src/store/appStore.ts`: once a batch's file loop finishes,
+  `openLengthSheet` opens the sheet while the analysis phase runs concurrently
+  (FR-10); `confirmLength` resolves the waiting build, and `startImport` continues
+  only when both the choice and analysis are done (`Promise.all`), then stamps the
+  choice onto the Project. A batch with no playable footage skips the sheet (Flow J
+  path unchanged).
+- `buildSampleProject` accepts the M6 `length` choice and stamps it as
+  `Project.targetLength` / `fitMode` (the sample builder carries it from now; M7's
+  real builder applies it).
+- Config: `length.shortDefaultMaxSeconds: 15` (FR-6 "very little footage" threshold —
+  the brief gives no number, so the threshold is ours, DEFAULT),
+  `length.defaultFitMode: "best"` (a plain pick keeps the sample project's behaviour;
+  FR-7/FR-8 only fix the suggestion defaults), `holds.video.default: 3` (the brief
+  gives no video default for Auto's sum of defaults — DEFAULT ours, Stage 16 tunes).
+
+### Tests
+
+- New: `tests/fitting.test.ts` (14) built on the Stage 13 done-when — 2 photos (shorts
+  at top, greyed notes, FR-7 rows + applyChoice), 10 mixed (plain FR-4 list, 30s/60s
+  enabled, 1:30/2:00 greyed), 80 videos (30s/60s greyed as too much footage, FR-8 rows
+  with the longer length, Auto = 2:00) — plus formatLength and edges (1 photo; every
+  option greyed keeps Auto and drops FR-8's "longer" row). e2e
+  `tests/e2e/length.spec.ts` (2) drives the real sheet: 2 photos → order, enabled
+  states, notes, suggestions, Build → editor; 10 mixed → no shorts, 30s/60s enabled,
+  1:30/2:00 greyed, plain pick → Build → editor. `tests/config.test.ts` gained the new
+  `length`/`holds` keys; every import-flow spec (import, analysis, preview, export,
+  music) gained a shared `confirmLength` step in `tests/e2e/fixtures.ts`. **111 unit +
+  11 e2e, all passing.**
+- The e2e run caught two deviations from the brief on the way: `formatLength` rendered
+  60 as "1:00" (FR-4 lists **60s**), and greyed rows used `aria-disabled`, which would
+  make Flow B's tap inert (they carry `data-enabled` instead — a greyed row is still
+  actionable, it opens the suggestions).
+
+### Notes
+
+- Verification: lint clean, **111/111 unit**, build OK, **e2e 11/11**; sheet captured
+  at 414×896 (`Temp/opencode/shots/13-length-{sheet,dropdown,suggestions}.png`).
+- Flagged M6 calls: video default hold 3 s, FR-6 threshold 15 s (sum of defaults),
+  `defaultFitMode` "best", sample project stamps the choice until M7's builder applies
+  it, and the 80-videos done-when is proven at unit level only (e2e covers 2 photos and
+  10 mixed).
+
 ## [0.6.0] — 2026-12-03 — M5 Music and beats
 
 ### Added

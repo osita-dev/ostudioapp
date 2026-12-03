@@ -4,7 +4,7 @@
  * IndexedDB records and OPFS copies are still there after a reload.
  */
 import { expect, test, type Page } from "@playwright/test";
-import { fixtureFiles } from "./fixtures";
+import { confirmLength, fixtureFiles } from "./fixtures";
 
 /** Count MediaItem records straight from IndexedDB (Stage 08 store: media). */
 async function mediaCount(page: Page): Promise<number> {
@@ -56,6 +56,9 @@ test("20 mixed files import with progress and survive a page reload", async ({ p
     // import completed first
   }
 
+  // M6 Flow A: the length sheet gates the batch — Build continues it.
+  await confirmLength(page);
+
   await expect(page.getByText("20 items imported", { exact: true })).toBeVisible({
     timeout: 60_000,
   });
@@ -91,6 +94,7 @@ test("picker grid shows the selection, tabs filter it, deselect works", async ({
   await expect(page.getByText("19 selected")).toBeVisible();
 
   await page.getByRole("button", { name: "Add", exact: true }).click();
+  await confirmLength(page);
   await expect(page.getByText("19 items imported", { exact: true })).toBeVisible({
     timeout: 60_000,
   });

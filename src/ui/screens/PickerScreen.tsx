@@ -5,7 +5,7 @@
  * close (✕), the selected count the brief requires, and the single mint
  * "+ Add" confirm. While the batch imports — and then while each video is
  * analysed for its usable part (M4) — the grid is replaced by progress with
- * a Cancel button.
+ * a Cancel button, and the M6 length sheet opens over that phase (Flow A).
  */
 import { useEffect, useMemo } from "react";
 import { Check, Plus, X } from "lucide-react";
@@ -14,11 +14,13 @@ import { Progress } from "@/ui/components/progress";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/ui/components/tabs";
 import { filterByTab, progressPercent, type PickerTab } from "@/media/metadata";
 import { useAppStore } from "@/store/appStore";
+import LengthSheet from "@/ui/components/LengthSheet";
 
 const PickerScreen = () => {
   const pending = useAppStore((s) => s.pending);
   const importing = useAppStore((s) => s.importing);
   const analyzing = useAppStore((s) => s.analyzing);
+  const lengthSheet = useAppStore((s) => s.lengthSheet);
   const tab = useAppStore((s) => s.pickerTab);
   const setPickerTab = useAppStore((s) => s.setPickerTab);
   const togglePending = useAppStore((s) => s.togglePending);
@@ -99,6 +101,8 @@ const PickerScreen = () => {
 
   return (
     <div className="flex min-h-dvh flex-col bg-card">
+      {/* M6 Flow A step 4: over the analysis phase (which stays cancellable). */}
+      {lengthSheet && <LengthSheet />}
       {busy ? (
         <div
           className="flex flex-1 flex-col items-center justify-center gap-4 px-6"

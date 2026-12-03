@@ -1,0 +1,164 @@
+/**
+ * Length sheet (M6, Stage 06 screen 3 / Flow A step 4): the bottom sheet
+ * that appears once a batch imports — while the analysis phase runs behind
+ * it (FR-10) — with the length dropdown (Auto first, FR-4), greyed options
+ * that keep their note (FR-5), and a single Build button. Tapping a greyed
+ * option shows the three suggestions with the first pre-selected (FR-7/FR-8,
+ * Flow B/C); Build applies the choice and the batch continues. No reference
+ * screenshot exists for this screen, so it follows the brief's spec with
+ * our established dark-sheet look (Stage 06); all rules live in the pure
+ * engine/fitting module (Stage 12), all state in appStore (Stage 10).
+ */
+import { useMemo, useState } from "react";
+import { Check, ChevronDown, ChevronUp } from "lucide-react";
+import { applyChoice, lengthOptions, type LengthOption } from "@/engine/fitting";
+import { useAppStore } from "@/store/appStore";
+import { Button } from "@/ui/components/button";
+
+/**
+ * One dropdown row: enabled options pick their length; greyed ones (FR-5)
+ * are still tappable — they open the suggestions (Flow B/C) — so they carry
+ * data-enabled rather than aria-disabled, which would mark them inert.
+ */
+const OptionRow = ({
+  option,
+  selected,
+  onPick,
+}: {
+  option: LengthOption;
+  selected: boolean;
+  onPick: (option: LengthOption) => void;
+}) => (
+  <button
+    type="button"
+    data-testid={`length-option-${option.id}`}
+    data-enabled={String(option.enabled)}
+    onClick={() => onPick(option)}
+    className={`flex w-full items-start gap-2 px-3 py-2.5 text-left transition active:bg-white/10 ${
+      option.enabled ? "text-white" : "text-white/40"
+    }`}
+  >
+    <span className="flex-1">
+      <span className="block text-sm font-medium">{option.label}</span>
+      {option.note && <span className="mt-0.5 block text-xs leading-snug">{option.note}</span>}
+    </span>
+    {selected && <Check className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />}
+  </button>
+);
+
+const LengthSheet = () => {
+  const sheet = useAppStore((s) => s.lengthSheet);
+  const confirmLength = useAppStore((s) => s.confirmLength);
+
+  const options = useMemo(() => (sheet ? lengthOptions(sheet.items) : []), [sheet]);
+  const [selectedId, setSelectedId] = useState("auto");
+  const [listOpen, setListOpen] = useState(false);
+  const [suggestionIndex, setSuggestionIndex] = useState(0);
+
+  if (!sheet) return null;
+  const selected = options.find((option) => option.id === selectedId) ?? options[0];
+
+  const pick = (option: LengthOption) => {
+    setSelectedId(option.id);
+    setSuggestionIndex(0); // FR-7/FR-8: the first suggestion is the default
+    setListOpen(false);
+  };
+
+  const build = () => confirmLength(applyChoice(selected, suggestionIndex));
+
+  return (
+    <>
+      {/* The dimmed background stays clickable: the analysis phase behind
+          the sheet keeps its Cancel button (Stage 07, Flow J). */}
+      <div className="fixed inset-0 z-40 bg-black/30 pointer-events-none" />
+      <div
+        data-testid="length-sheet"
+        className="fixed inset-x-0 bottom-0 z-50 rounded-t-2xl border-t border-white/10 bg-editor px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 text-editor-foreground shadow-2xl"
+      >
+        <div className="flex items-center justify-between">
+          <h2 className="text-base font-semibold">Length</h2>
+          <p className="text-xs text-white/50">How long should this edit be?</p>
+        </div>
+
+        <button
+          type="button"
+          data-testid="length-trigger"
+          aria-expanded={listOpen}
+          onClick={() => setListOpen((open) => !open)}
+          className="mt-3 flex w-full items-center justify-between rounded-lg border border-white/25 px-3 py-3 text-sm font-medium transition hover:bg-white/10 active:scale-[0.99]"
+        >
+          {selected.label}
+          {listOpen ? (
+            <ChevronUp className="h-4 w-4 text-white/60" aria-hidden />
+          ) : (
+            <ChevronDown className="h-4 w-4 text-white/60" aria-hidden />
+          )}
+        </button>
+
+        {listOpen && (
+          <div className="mt-1 max-h-[45vh] overflow-y-auto rounded-lg border border-white/10 bg-white/5">
+            {options.map((option) => (
+              <OptionRow
+                key={option.id}
+                option={option}
+                selected={option.id === selected.id}
+                onPick={pick}
+              />
+            ))}
+          </div>
+        )}
+
+        {/* Greyed pick: the three suggestions, first pre-selected (Flow B/C). */}
+        {!selected.enabled && selected.suggestions.length > 0 && (
+          <div
+            data-testid="length-suggestions"
+            className="mt-3 rounded-lg border border-white/10 bg-white/5 p-3"
+            role="radiogroup"
+            aria-label="Suggestions"
+          >
+            <p className="text-xs leading-snug text-white/60">{selected.note}</p>
+            <div className="mt-2 space-y-1">
+              {selected.suggestions.map((row, index) => (
+                <button
+                  key={row.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={index === suggestionIndex}
+                  data-testid={`length-suggestion-${row.id}`}
+                  onClick={() => setSuggestionIndex(index)}
+                  className={`flex w-full items-start gap-2.5 rounded-md px-2 py-2 text-left transition active:bg-white/10 ${
+                    index === suggestionIndex ? "bg-white/10" : ""
+                  }`}
+                >
+                  <span
+                    className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2 ${
+                      index === suggestionIndex ? "border-primary" : "border-white/40"
+                    }`}
+                  >
+                    {index === suggestionIndex && (
+                      <span className="h-2 w-2 rounded-full bg-primary" />
+                    )}
+                  </span>
+                  <span>
+                    <span className="block text-sm font-medium">{row.title}</span>
+                    <span className="block text-xs leading-snug text-white/50">{row.detail}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <Button
+          data-testid="length-build"
+          onClick={build}
+          className="mt-4 h-12 w-full rounded-full text-base"
+        >
+          Build
+        </Button>
+      </div>
+    </>
+  );
+};
+
+export default LengthSheet;

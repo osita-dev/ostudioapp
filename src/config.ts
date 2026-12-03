@@ -61,15 +61,28 @@ export const config = {
     optionsSeconds: [30, 60, 90, 120],
     shortOptionsSeconds: [10, 15],
     maxSeconds: 120,
+    /**
+     * FR-6: 10s/15s appear at the top when the footage is very little — the
+     * brief says "for example two photos" without a number, so this threshold
+     * (sum of default holds, DEFAULT) is ours; Stage 16 tunes it.
+     */
+    shortDefaultMaxSeconds: 15,
+    /**
+     * The fit mode a plain pick builds with (FR-7/FR-8 only fix the
+     * suggestion defaults). "best" keeps the sample project's behaviour.
+     */
+    defaultFitMode: "best" as const,
   },
 
   /**
    * Comfortable on-screen time per item type (Stage 07 length fitting, DEFAULT).
    * Photo: min 2s, default 3s, max 5s. Video slice: min 1s, max 8s.
+   * The brief gives no video default; DEFAULT 3s (same as a photo hold) so
+   * Auto's "sum of default holds" has a value — Stage 16 tunes it.
    */
   holds: {
     photo: { min: 2, default: 3, max: 5 },
-    video: { min: 1, max: 8 },
+    video: { min: 1, default: 3, max: 8 },
   },
 
   /**

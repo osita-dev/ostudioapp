@@ -21,6 +21,11 @@ export interface SampleProjectOptions {
   now?: number;
   /** M4 auto-trim results: each video's best window becomes its trimmed part. */
   analyses?: ReadonlyMap<string, MediaAnalysis>;
+  /**
+   * M6 Flow A step 4: the length sheet's choice. The sample project carries
+   * it on Project.targetLength / fitMode; M7's builder applies it for real.
+   */
+  length?: { targetLength: number | "auto"; fitMode: Project["fitMode"] };
 }
 
 const PROJECT_VERSION = 1;
@@ -76,7 +81,7 @@ export function buildSampleProject(
   media: SampleMediaInput[],
   options: SampleProjectOptions = {},
 ): Project {
-  const { now = 0, analyses } = options;
+  const { now = 0, analyses, length } = options;
   const videos = media.filter((item) => item.kind === "video" && item.duration > 0);
   const photos = media.filter((item) => item.kind === "photo");
 
@@ -118,8 +123,8 @@ export function buildSampleProject(
     canvas: { width: config.canvas.width, height: config.canvas.height, fps: config.canvas.fps },
     seed: config.sample.seed,
     style: "energetic", // Stage 07 default style; built for real in M7
-    targetLength: "auto",
-    fitMode: "best",
+    targetLength: length?.targetLength ?? "auto",
+    fitMode: length?.fitMode ?? config.length.defaultFitMode,
     keepOrder: true,
     mediaIds: slots.map((slot) => slot.mediaId),
     slots,

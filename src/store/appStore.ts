@@ -1,11 +1,12 @@
 /**
- * App store (M1–M5): screen navigation, the pending selection from the
- * picker, import progress, the post-import analysis phase (FR-9), the
+ * App store (M1–M6): screen navigation, the pending selection from the
+ * picker, import progress, the post-import analysis phase (FR-9), the M6
+ * length sheet (Flow A step 4, FR-10: it opens while analysis runs), the
  * music upload with its beat search (M5, Stage 05 Flow G), and the sample
- * Project that opens the editor after a batch (M2 entry path, until M6's
- * length sheet and M7's builder take over). Store actions are the only
- * way the UI drives imports, analysis and music (Stage 09 step 5, Stage 12
- * layering).
+ * Project that opens the editor after a batch (M2 entry path, until M7's
+ * builder takes over). Store actions are the only way the UI drives
+ * imports, analysis, the length choice and music (Stage 09 step 5,
+ * Stage 12 layering).
  */
 import { create } from "zustand";
 import { nanoid } from "nanoid";
@@ -15,6 +16,7 @@ import type { BeatJob } from "@/analysis/beats";
 import { config } from "@/config";
 import { importFile } from "@/media/importFile";
 import { kindFromFile, type MediaKind, type PickerTab } from "@/media/metadata";
+import type { FittingItem, LengthChoice } from "@/engine/fitting";
 import { buildSampleProject } from "@/engine/sampleProject";
 import type { BeatMap, MediaAnalysis, Project } from "@/engine/types";
 import type { PoolItem } from "@/render/mediaPool";
@@ -82,6 +84,8 @@ interface AppState {
   musicPhase: MusicPhase;
   /** 0..1 within the current music phase. */
   musicFraction: number;
+  /** M6: the open length sheet — the imported items the options derive from. */
+  lengthSheet: { items: FittingItem[] } | null;
 
   setScreen(screen: Screen): void;
   setPickerTab(tab: PickerTab): void;
@@ -98,6 +102,10 @@ interface AppState {
   cancelMusic(): void;
   /** M5: detach the current music from the project. */
   removeMusic(): void;
+  /** M6: open the length sheet; resolves with the choice when Build is pressed (Flow A). */
+  openLengthSheet(items: FittingItem[]): Promise<LengthChoice>;
+  /** M6: Build — closes the sheet and hands the choice to the waiting import batch. */
+  confirmLength(choice: LengthChoice): void;
 }
 
 /**
@@ -110,6 +118,13 @@ let activeRunner: AnalysisRunner | null = null;
 /** The one music upload's handles, same pattern as the import batch. */
 let musicToken: CancelToken | null = null;
 let musicRunner: WorkerRunner<BeatJob, BeatMap> | null = null;
+
+/**
+ * The one length sheet's promise (M6): startImport opens the sheet while
+ * analysis runs and continues only when Build resolves it (Flow A step 4).
+ */
+let lengthResolve: ((choice: LengthChoice) => void) | null = null;
+let lengthPromise: Promise<LengthChoice> | null = null;
 
 /** A project without its music (M5 cancel/remove paths). */
 function withoutMusic(project: Project | null): Project | null {
@@ -132,6 +147,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   beatMap: null,
   musicPhase: "idle",
   musicFraction: 0,
+  lengthSheet: null,
 
   setScreen: (screen) => set({ screen }),
   setPickerTab: (pickerTab) => set({ pickerTab }),
@@ -184,76 +200,97 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     // M2 entry path: the batch's files back a hand-written sample Project
-    // that opens straight in the editor (Stage 05 Flow A step 6). M6's length
-    // sheet and M7's builder replace this hand-off.
+    // that opens straight in the editor (Stage 05 Flow A step 6); M7's
+    // builder takes this hand-off over. The Project carries the length
+    // sheet's choice (M6: Project.targetLength / fitMode).
     const usable = imported.filter(
       (item): item is (typeof imported)[number] & { kind: "video" | "photo" } =>
         item.kind === "video" || item.kind === "photo",
     );
 
+    set({ importing: null });
+
+    // M6, Flow A step 4 + FR-10: the length sheet opens while the analysis
+    // phase runs behind it — the batch continues only when the user has
+    // built AND analysis is done. No footage (everything failed): no sheet,
+    // the default choice applies (Flow J keeps this path unchanged).
+    const sheetPromise =
+      usable.length > 0
+        ? get().openLengthSheet(usable.map(({ kind, duration }) => ({ kind, duration })))
+        : Promise.resolve<LengthChoice>({
+            targetLength: "auto",
+            fitMode: config.length.defaultFitMode,
+          });
+
     // M4 (FR-9): right after import, the system finds the usable part of
     // each video with the Stage 07 rules. The results are cached per media
     // id (never computed twice) and the sample project below starts each
     // video at its best window. Stage 05 Flow A step 3 — the phase shows
-    // progress with Cancel; M6's length sheet becomes the surface it waits
-    // behind once the sheet exists.
-    set({ importing: null });
-    const videos = usable.filter(
-      (item): item is (typeof usable)[number] & { kind: "video" } =>
-        item.kind === "video" && item.duration > 0,
-    );
-    const analyses = new Map<string, MediaAnalysis>();
-    let analysisFailures: ImportFailure[] = [];
-    if (videos.length > 0) {
-      const token = new CancelToken();
-      const runner = createAnalysisRunner();
-      activeToken = token;
-      activeRunner = runner;
-      set({ analyzing: { total: videos.length, done: 0, current: null, fraction: 0 } });
-      try {
-        const result = await analyzeBatch(
-          videos.map((item) => ({
-            id: item.id,
-            name: item.name,
-            opfsPath: item.opfsPath,
-            duration: item.duration,
-            hasAudio: item.hasAudio,
-          })),
-          {
-            windowSec: config.sample.videoSliceSec,
-            store: { load: getAnalysis, save: putAnalysis },
-            runner,
-            token,
-            onProgress: (progress) =>
-              set({
-                analyzing: {
-                  total: progress.total,
-                  done: progress.done,
-                  current: progress.current,
-                  fraction: progress.fraction,
-                },
-              }),
-          },
-        );
-        for (const [id, analysis] of result.analyses) analyses.set(id, analysis);
-        analysisFailures = result.failures;
-      } catch (error) {
-        // Analysis never blocks the import itself (Flow J): name the problem.
-        analysisFailures = [
-          {
-            name: "video analysis",
-            reason: error instanceof Error ? error.message : String(error),
-          },
-        ];
-      } finally {
-        runner.dispose();
-        activeToken = null;
-        activeRunner = null;
-        set({ analyzing: null });
+    // progress with Cancel, visible behind the length sheet.
+    const analysisPromise = (async () => {
+      const videos = usable.filter(
+        (item): item is (typeof usable)[number] & { kind: "video" } =>
+          item.kind === "video" && item.duration > 0,
+      );
+      const analyses = new Map<string, MediaAnalysis>();
+      let analysisFailures: ImportFailure[] = [];
+      if (videos.length > 0) {
+        const token = new CancelToken();
+        const runner = createAnalysisRunner();
+        activeToken = token;
+        activeRunner = runner;
+        set({ analyzing: { total: videos.length, done: 0, current: null, fraction: 0 } });
+        try {
+          const result = await analyzeBatch(
+            videos.map((item) => ({
+              id: item.id,
+              name: item.name,
+              opfsPath: item.opfsPath,
+              duration: item.duration,
+              hasAudio: item.hasAudio,
+            })),
+            {
+              windowSec: config.sample.videoSliceSec,
+              store: { load: getAnalysis, save: putAnalysis },
+              runner,
+              token,
+              onProgress: (progress) =>
+                set({
+                  analyzing: {
+                    total: progress.total,
+                    done: progress.done,
+                    current: progress.current,
+                    fraction: progress.fraction,
+                  },
+                }),
+            },
+          );
+          for (const [id, analysis] of result.analyses) analyses.set(id, analysis);
+          analysisFailures = result.failures;
+        } catch (error) {
+          // Analysis never blocks the import itself (Flow J): name the problem.
+          analysisFailures = [
+            {
+              name: "video analysis",
+              reason: error instanceof Error ? error.message : String(error),
+            },
+          ];
+        } finally {
+          runner.dispose();
+          activeToken = null;
+          activeRunner = null;
+          set({ analyzing: null });
+        }
       }
-    }
+      return { analyses, failures: analysisFailures };
+    })();
 
-    const project = buildSampleProject(usable, { analyses });
+    const [choice, analysis] = await Promise.all([sheetPromise, analysisPromise]);
+
+    const project = buildSampleProject(usable, {
+      analyses: analysis.analyses,
+      length: choice,
+    });
     const playable = project.slots.length > 0;
 
     set({
@@ -273,7 +310,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       importResult: {
         imported: selected.length - failures.length,
         failures,
-        analysisFailures,
+        analysisFailures: analysis.failures,
       },
     });
   },
@@ -361,5 +398,22 @@ export const useAppStore = create<AppState>((set, get) => ({
       musicFraction: 0,
       activeProject: withoutMusic(state.activeProject),
     }));
+  },
+
+  openLengthSheet: (items) => {
+    // One sheet per batch: repeat calls reuse the promise already waiting.
+    lengthPromise ??= new Promise<LengthChoice>((resolve) => {
+      lengthResolve = resolve;
+    });
+    set({ lengthSheet: { items } });
+    return lengthPromise;
+  },
+
+  confirmLength: (choice) => {
+    set({ lengthSheet: null });
+    const resolve = lengthResolve;
+    lengthResolve = null;
+    lengthPromise = null;
+    resolve?.(choice);
   },
 }));

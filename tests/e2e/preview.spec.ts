@@ -6,7 +6,7 @@
  * on the owner's phone (the local fixtures are silent by construction).
  */
 import { expect, test } from "@playwright/test";
-import { fixtureFiles } from "./fixtures";
+import { confirmLength, fixtureFiles } from "./fixtures";
 
 test("import opens the editor and the sample project plays", async ({ page }) => {
   const fixtures = fixtureFiles();
@@ -16,6 +16,7 @@ test("import opens the editor and the sample project plays", async ({ page }) =>
   await expect(page.getByText("20 selected")).toBeVisible();
 
   await page.getByRole("button", { name: "Add", exact: true }).click();
+  await confirmLength(page); // M6: Build on the length sheet continues the batch
   await expect(page.getByText("20 items imported", { exact: true })).toBeVisible({
     timeout: 60_000,
   });

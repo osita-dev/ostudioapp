@@ -8,7 +8,7 @@
  */
 import { expect, test } from "@playwright/test";
 import { readFileSync } from "node:fs";
-import { fixtureFiles } from "./fixtures";
+import { confirmLength, fixtureFiles } from "./fixtures";
 
 async function openEditor(page: import("@playwright/test").Page): Promise<void> {
   const fixtures = fixtureFiles();
@@ -16,6 +16,7 @@ async function openEditor(page: import("@playwright/test").Page): Promise<void> 
   await page.locator('input[type="file"]').setInputFiles(fixtures.all);
   await expect(page.getByText("20 selected")).toBeVisible();
   await page.getByRole("button", { name: "Add", exact: true }).click();
+  await confirmLength(page); // M6: Build on the length sheet continues the batch
   await expect(page.getByText("20 items imported", { exact: true })).toBeVisible({
     timeout: 60_000,
   });
