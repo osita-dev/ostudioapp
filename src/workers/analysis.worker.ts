@@ -11,6 +11,7 @@
 import * as Comlink from "comlink";
 import { AudioBucketScorer } from "@/analysis/audioScore";
 import { detectBeats, EnergyExtractor, type BeatJob } from "@/analysis/beats";
+import { PeaksExtractor } from "@/analysis/peaks";
 import type { AnalyzeJob } from "@/analysis/pipeline";
 import { buildSpeechRanges } from "@/analysis/speech";
 import { buildWindows } from "@/analysis/windows";
@@ -188,6 +189,9 @@ const api: AnalysisWorkerApi = {
     if (!audioTrack) throw new Error("This file has no audio track to analyse.");
 
     const extractor = new EnergyExtractor();
+    // M10: the waveform row's peaks pool from the same decoded chunks, so
+    // one pass yields both the BeatMap and the music's own peaks.
+    const peaks = new PeaksExtractor();
     const sink = new AudioSampleSink(audioTrack);
     const duration = Math.max(job.duration, 1e-6);
     for await (const sample of sink.samples()) {
@@ -203,6 +207,12 @@ const api: AnalysisWorkerApi = {
             sample.timestamp,
             sample.sampleRate,
           );
+          peaks.addInterleaved(
+            interleaved,
+            sample.numberOfChannels,
+            sample.timestamp,
+            sample.sampleRate,
+          );
         }
         onProgress?.(Math.min(1, Math.max(0, sample.timestamp) / duration));
       } finally {
@@ -213,7 +223,7 @@ const api: AnalysisWorkerApi = {
     throwIfCancelled();
     const detection = detectBeats(extractor.finish(), job.duration);
     onProgress?.(1);
-    return { mediaId: job.mediaId, ...detection };
+    return { mediaId: job.mediaId, ...detection, peaks: peaks.finish() };
   },
 
   cancel(): void {

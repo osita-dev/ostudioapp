@@ -410,7 +410,7 @@ export function buildProject(inputs: BuildInputs, parts?: BuildParts): Project {
     skippedMediaIds,
     // Flow G: beats were found → the edit is built against them (offset 0).
     ...(inputs.beatMap ? { music: { mediaId: inputs.beatMap.mediaId, offset: 0 } } : {}),
-    mix: { ducking: false, balance: 0, muteOriginal: false },
+    mix: { ...config.sound.defaults },
     text: [],
   };
 }

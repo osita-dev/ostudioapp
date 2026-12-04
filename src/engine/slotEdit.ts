@@ -137,13 +137,19 @@ export function speedRefit(
   return { speed: nextSpeed, sourceIn, sourceOut, duration: r6(nextSpan / rate) };
 }
 
-/** Apply a preset dropdown change (Flow E) to one slot. */
+/**
+ * Apply a preset dropdown change (Flow E) to one slot. FR-23: a transition
+ * carries its sound effect, so switching `transitionOut` re-derives the
+ * slot's sfx from the style's map (passed in — engine stays pure, the store
+ * looks the style up); without a map the sfx clears to null.
+ */
 export function withPreset(
   slots: readonly Slot[],
   index: number,
   field: PresetField,
   value: PresetRef | null,
   media: EditMedia,
+  sfxMap?: Readonly<Record<string, string>>,
 ): Slot[] {
   const slot = slots[index];
   if (!slot) return [...slots];
@@ -151,8 +157,12 @@ export function withPreset(
     field === "speed"
       ? { ...slot, ...speedRefit(slot, media, value ?? { id: "normal" }) }
       : { ...slot, [field]: value };
+  const withSfx =
+    field === "transitionOut"
+      ? { ...patched, sfx: (value ? sfxMap?.[value.id] : undefined) ?? null }
+      : patched;
   const out = slots.slice();
-  out[index] = patched;
+  out[index] = withSfx;
   return reflow(out);
 }
 

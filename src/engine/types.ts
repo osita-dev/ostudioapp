@@ -108,7 +108,8 @@ export interface MediaAnalysis {
   /** Best windows first; the next best are shuffle alternatives (Stage 07). */
   windows: AnalysisWindow[];
   speechRanges: SpeechRange[];
-  /** Waveform peaks — filled in when the sound row lands (M10). */
+  /** Kept for the brief's shape — the track's waveform landed on
+   *  BeatMap.peaks instead (one mediaId cannot hold two records, M10). */
   peaks?: number[];
 }
 
@@ -129,6 +130,14 @@ export interface BeatMap {
   drops: number[];
   /** Normalised full-band energy at config.beats.curvePointsPerSec. */
   energyCurve: number[];
+  /**
+   * Waveform peaks at config.sound.peaksPerSec, pooled from the decoded
+   * track by the same worker pass (M10, Stage 08 `peaks`). They ride the
+   * BeatMap rather than MediaAnalysis because both records share one
+   * IndexedDB key (mediaId) — flagged placement call; the data matches the
+   * brief's waveform-peaks contract.
+   */
+  peaks?: number[];
 }
 
 export interface Project {

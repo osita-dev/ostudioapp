@@ -14,7 +14,7 @@ import { exportProject, ExportCancelled } from "@/render/exportRenderer";
 import { estimateExportBytes, videoBitrateFor } from "@/render/exportSchedule";
 import { projectDuration } from "@/render/timeline";
 import { exportRelativePath, openOpfsWritable, readOpfsFile } from "@/storage/opfs";
-import { useAppStore } from "@/store/appStore";
+import { loadSoundExtras, useAppStore } from "@/store/appStore";
 
 export type ExportPhase = "idle" | "checking" | "running" | "done" | "error";
 
@@ -178,7 +178,11 @@ export const useExportStore = create<ExportStore>((set, get) => ({
     }
 
     try {
-      const mixedAudio = await mixOffline(project, media);
+      // M10: the same analyses and track path the preview mixed from —
+      // loadSoundExtras reads them from one cache, so both paths decide
+      // sound from identical inputs (done-when).
+      const extras = await loadSoundExtras(project);
+      const mixedAudio = await mixOffline(project, media, extras);
       const path = exportRelativePath();
       const writable = await openOpfsWritable(path);
       let lastPercent = -1;

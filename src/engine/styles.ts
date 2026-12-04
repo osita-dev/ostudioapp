@@ -5,11 +5,14 @@
  *
  * Only preset ids the renderer supports may appear in `allowed` — the full
  * looks (snap zoom, flash and whip-pan transitions, glitch and camera shake,
- * film grain and vignette, whoosh and risers) grow in as those milestones
- * land; effects, sfx and look are empty until then. The selection rules over
- * them (weighted placement of heavy effects on beats and drops, the
- * heavy-effect cap, the transition->sfx map) are implemented anyway and
- * proved against a synthetic style in tests/build.test.ts.
+ * film grain and vignette) grow in as those milestones land; effects and
+ * look are empty until then. The sfx maps arrived with M10 (FR-23): each
+ * transition points at one of audio/synth.ts's sound files, and the
+ * builder derives Slot.sfx from it (Stage 08: "transition id -> sound
+ * file"). The selection rules over them (weighted placement of heavy
+ * effects on beats and drops, the heavy-effect cap, the transition->sfx
+ * map) are implemented anyway and proved against a synthetic style in
+ * tests/build.test.ts.
  */
 import { config } from "@/config";
 import type { StylePreset } from "./types";
@@ -29,7 +32,8 @@ const energetic: StylePreset = {
     effects: [], // glitch / camera shake arrive with the effects milestone
     transitions: [{ id: "cut" }, { id: "fade" }], // flash / whip-pan with it
     speed: [{ id: "normal" }, { id: "slow" }, { id: "fast" }],
-    sfx: {}, // whoosh / hit files arrive with the sound milestone (M10)
+    // Stage 07: Energetic ships "whoosh and hit sound effects" (FR-23).
+    sfx: { cut: "hit.wav", fade: "whoosh.wav" },
   },
   look: [], // bright punchy grade renders with the look presets
   maxHeavyEffectRatio: config.styles.energetic.maxHeavyEffectRatio,
@@ -56,7 +60,8 @@ const cinematic: StylePreset = {
     effects: [], // film grain / vignette / halation arrive with the look milestone
     transitions: [{ id: "cut" }, { id: "fade" }], // dip transitions with it
     speed: [{ id: "normal" }, { id: "slow" }], // slow motion on strong moments
-    sfx: {}, // soft risers / impacts with the sound milestone (M10)
+    // Stage 07: Cinematic ships "soft risers and impacts" (FR-23).
+    sfx: { cut: "impact.wav", fade: "riser.wav" },
   },
   look: [], // warm grade, grain and vignette render with the look presets
   maxHeavyEffectRatio: config.styles.cinematic.maxHeavyEffectRatio,

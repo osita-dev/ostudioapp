@@ -132,7 +132,7 @@ export function buildSampleProject(
     mediaIds: slots.map((slot) => slot.mediaId),
     slots,
     skippedMediaIds: [],
-    mix: { ducking: false, balance: 0, muteOriginal: false },
+    mix: { ...config.sound.defaults },
     text: [],
   };
 }

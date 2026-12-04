@@ -6,7 +6,11 @@
  * pushed into zustand as they happen.
  */
 import { create } from "zustand";
-import { PreviewPlayer, type PlayerSnapshot } from "@/render/previewPlayer";
+import {
+  PreviewPlayer,
+  type AttachSound,
+  type PlayerSnapshot,
+} from "@/render/previewPlayer";
 import type { Project } from "@/engine/types";
 import type { PoolItem } from "@/render/mediaPool";
 
@@ -15,7 +19,12 @@ const IDLE: PlayerSnapshot = { status: "idle", time: 0, duration: 0, error: null
 let player: PreviewPlayer | null = null;
 
 interface PlayerStore extends PlayerSnapshot {
-  attach(container: HTMLElement, project: Project, media: PoolItem[]): Promise<void>;
+  attach(
+    container: HTMLElement,
+    project: Project,
+    media: PoolItem[],
+    sound?: AttachSound,
+  ): Promise<void>;
   toggle(): Promise<void>;
   pause(): void;
   seek(time: number): void;
@@ -24,10 +33,10 @@ interface PlayerStore extends PlayerSnapshot {
 
 export const usePlayerStore = create<PlayerStore>((set) => ({
   ...IDLE,
-  attach: async (container, project, media) => {
+  attach: async (container, project, media, sound) => {
     player ??= new PreviewPlayer();
     player.onSnapshot = (snapshot) => set(snapshot);
-    await player.attach(container, project, media);
+    await player.attach(container, project, media, sound);
   },
   toggle: async () => {
     if (!player) return;

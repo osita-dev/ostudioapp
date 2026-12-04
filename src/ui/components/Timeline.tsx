@@ -2,9 +2,11 @@
  * Timeline (M9, Stage 06 screen 5): "slot thumbnails, a playhead in the
  * middle, trim handles, a lock icon on each slot, the red round plus button
  * at the left to add more media, and a music waveform row when music
- * exists" — the waveform row arrives with M10 (its done-when names it).
- * References: screenshots 023140 (playhead + ruler), 023633/023646 (the
- * selected clip's bracket handles), 022821 (the contiguous filmstrip).
+ * exists". The waveform row arrived with M10: the attached track's own
+ * peaks (Stage 08) drawn against timeline x, memoised so the playhead never
+ * re-renders it. References: screenshots 023140 (playhead + ruler),
+ * 023633/023646 (the selected clip's bracket handles), 022821 (the
+ * contiguous filmstrip).
  * The playhead tracks the current moment: it travels along the ruler
  * while the preview plays, and grabbing it slides it back and forth to
  * scrub (a view position — never an undo step).
@@ -16,7 +18,7 @@
  * (FR-9/FR-25/FR-26, Stage 09 step 7). Lock icons toggle per slot without
  * selecting it (Flow D).
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Lock, LockOpen, Plus } from "lucide-react";
 import { config } from "@/config";
 import { trimAfterDrag, type TrimValues } from "@/engine/slotEdit";
@@ -63,6 +65,7 @@ const EMPTY: Slot[] = [];
 const Timeline = ({ selected, onSelect, info }: TimelineProps) => {
   const { toast } = useToast();
   const project = useAppStore((s) => s.activeProject);
+  const beatMap = useAppStore((s) => s.beatMap);
   const time = usePlayerStore((s) => s.time);
   const duration = usePlayerStore((s) => s.duration);
   const seek = usePlayerStore((s) => s.seek);
@@ -152,6 +155,34 @@ const Timeline = ({ selected, onSelect, info }: TimelineProps) => {
 
   const ruler: number[] = [];
   for (let t = 0; t <= total + 1e-9; t += config.timeline.rulerStepSec) ruler.push(t);
+
+  // ---- M10: the music waveform row -------------------------------------
+  // The attached track's peaks (Stage 08, computed by the beat worker) drawn
+  // against timeline x — the row shares the ruler's time axis, so the
+  // playhead crosses it correctly. Memoised on (peaks, px, total, offset):
+  // a ticking playhead or a reorder that keeps the length never rebuilds it.
+  // Flow J (no beat map for the track) has no peaks, hence no row.
+  const music = project?.music ?? null;
+  const peaks =
+    beatMap && music && beatMap.mediaId === music.mediaId ? (beatMap.peaks ?? null) : null;
+  const musicOffset = music?.offset ?? 0;
+  const rowHeight = config.sound.waveformRowHeightPx;
+  const waveform = useMemo(() => {
+    if (!peaks || peaks.length === 0 || total <= 0) return null;
+    const pps = config.sound.peaksPerSec;
+    const mid = rowHeight / 2;
+    const from = Math.max(0, Math.floor(musicOffset * pps));
+    const to = Math.min(peaks.length, Math.ceil((total + musicOffset) * pps));
+    let path = "";
+    for (let i = from; i < to; i += 1) {
+      const peak = peaks[i] ?? 0;
+      if (peak <= 0) continue;
+      const x = (i / pps - musicOffset) * px + 0.5;
+      const amp = Math.max(1, peak * (mid - 1));
+      path += `M${x.toFixed(1)} ${(mid - amp).toFixed(1)}L${x.toFixed(1)} ${(mid + amp).toFixed(1)}`;
+    }
+    return path;
+  }, [peaks, px, total, musicOffset, rowHeight]);
 
   // ---- reorder gesture ------------------------------------------------
 
@@ -489,6 +520,26 @@ const Timeline = ({ selected, onSelect, info }: TimelineProps) => {
                   </span>
                 ))}
               </div>
+
+              {/* M10: the music waveform row (done-when) — the track's peaks
+                  on the timeline's own time axis. The playhead is absolute
+                  inset-y-0 in this content box, so it spans this row too. */}
+              {waveform && (
+                <div
+                  data-testid="waveform-row"
+                  className="relative border-t border-white/10 bg-black/30"
+                  style={{ height: rowHeight }}
+                >
+                  <svg
+                    className="absolute left-0 top-0 text-white/45"
+                    width={Math.max(total * px, 1)}
+                    height={rowHeight}
+                    aria-hidden="true"
+                  >
+                    <path d={waveform} stroke="currentColor" strokeWidth={1} fill="none" />
+                  </svg>
+                </div>
+              )}
             </div>
           </div>
         </div>

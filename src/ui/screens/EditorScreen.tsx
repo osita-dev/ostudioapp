@@ -5,9 +5,10 @@
  * the controls (Stage 06). M9 adds the editing surfaces: the timeline under
  * the preview (thumbnails, centre playhead, ruler, per-slot locks, the red +
  * that adds media and trim handles on the selected slot) and the slot panel
- * with its preset dropdowns — Flow E, every action undoable. The Sound,
- * Text, Canvas, Effects and Speed drawers keep toasting until their own
- * milestones (M10/M12), and the timeline's music waveform row is M10.
+ * with its preset dropdowns — Flow E, every action undoable. The Sound
+ * drawer landed with M10 (balance, auto-ducking, the double-tick mute); the
+ * Text, Canvas, Effects and Speed drawers keep toasting until M12, and the
+ * timeline's music waveform row arrived with M10 as well.
  * Export arrived with M3. The canvas is created by the player and appended
  * here (StrictMode-safe: the effect attaches and detaches cleanly), and all
  * playback state comes from playerStore (Stage 10: UI → store → player).
@@ -31,13 +32,14 @@ import {
   Volume2,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
-import { useAppStore } from "@/store/appStore";
+import { loadSoundExtras, useAppStore } from "@/store/appStore";
 import { useExportStore } from "@/store/exportStore";
 import { usePlayerStore } from "@/store/playerStore";
 import ExportSheet from "@/ui/components/ExportSheet";
 import MusicDrawer from "@/ui/components/MusicDrawer";
 import ShuffleDrawer from "@/ui/components/ShuffleDrawer";
 import SlotPanel from "@/ui/components/SlotPanel";
+import SoundDrawer from "@/ui/components/SoundDrawer";
 import StyleDrawer from "@/ui/components/StyleDrawer";
 import Timeline from "@/ui/components/Timeline";
 import { useMediaInfo } from "@/ui/hooks/useMediaInfo";
@@ -85,6 +87,7 @@ const EditorScreen = () => {
   const [musicOpen, setMusicOpen] = useState(false);
   const [styleOpen, setStyleOpen] = useState(false);
   const [shuffleOpen, setShuffleOpen] = useState(false);
+  const [soundOpen, setSoundOpen] = useState(false);
   // M9: the selected slot index — the panel shows it, the timeline shows
   // its trim handles. UI-only state, so it lives here, not in the store.
   const [selected, setSelected] = useState<number | null>(null);
@@ -99,8 +102,18 @@ const EditorScreen = () => {
   useEffect(() => {
     const container = previewRef.current;
     if (!container || !project || !previewMedia) return;
-    void attach(container, project, previewMedia);
-    return () => destroy();
+    // M10: the mix needs each clip's analysis (ducking) and the track's
+    // path before the player attaches — stale-guarded like the attach itself.
+    let stale = false;
+    void (async () => {
+      const sound = await loadSoundExtras(project);
+      if (stale) return;
+      await attach(container, project, previewMedia, sound);
+    })();
+    return () => {
+      stale = true;
+      destroy();
+    };
   }, [project, previewMedia, attach, destroy]);
 
   const leave = () => setScreen("home");
@@ -112,9 +125,9 @@ const EditorScreen = () => {
     setSelected(index);
   };
 
-  // Music (M5) auditions the track itself; Style (M8 Flow F) and Shuffle (M8
-  // Flow D) open their drawers on a paused preview. The other tools toast
-  // until M9 lands their drawers.
+  // Music (M5) auditions the track itself; Style (M8 Flow F), Shuffle (M8
+  // Flow D) and Sound (M10) open their drawers on a paused preview. The
+  // remaining tools toast until M12 lands their drawers.
   const openTool = (id: string, label: string) => {
     if (id === "music") {
       pause();
@@ -125,6 +138,9 @@ const EditorScreen = () => {
     } else if (id === "shuffle") {
       pause();
       setShuffleOpen(true);
+    } else if (id === "sound") {
+      pause();
+      setSoundOpen(true);
     } else {
       toast({ title: `${label} arrives in a later milestone.` });
     }
@@ -299,6 +315,7 @@ const EditorScreen = () => {
       {musicOpen && <MusicDrawer onClose={() => setMusicOpen(false)} />}
       {styleOpen && <StyleDrawer onClose={() => setStyleOpen(false)} />}
       {shuffleOpen && <ShuffleDrawer onClose={() => setShuffleOpen(false)} />}
+      {soundOpen && <SoundDrawer onClose={() => setSoundOpen(false)} />}
     </div>
   );
 };

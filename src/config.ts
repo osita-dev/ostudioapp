@@ -342,4 +342,27 @@ export const config = {
     durationMs: 1500,
     fadeMs: 300,
   },
+
+  /**
+   * Sound (M10, Stage 06 screen 7 + Stage 07 "Sound behavior"): every
+   * tunable of the mix the Sound drawer controls. Both audio paths (preview
+   * graph and export's offline mix) read these through audio/mix.ts, which
+   * is what keeps preview and export sounding the same (Stage 13 M10).
+   * - balanceWithMusic: the balance a freshly attached track starts at
+   *   (0 = original only, 1 = music only; 0.5 hears both). The brief does
+   *   not state a default — flagged call, DEFAULT, tuned in Stage 16.
+   * - defaults: a fresh Project's MixSettings (ducking off by default; the
+   *   drawer's auto-ducking switch flips it on).
+   * - sfxGain: transition sound effects against the master bus (DEFAULT).
+   * - peaksPerSec: resolution of the music peaks stored for the waveform row.
+   * - waveformRowHeightPx: the timeline's music waveform row.
+   * Ducking's level/attack/release numbers live in `ducking` above.
+   */
+  sound: {
+    balanceWithMusic: 0.5,
+    defaults: { ducking: false, balance: 0, muteOriginal: false },
+    sfxGain: 0.8,
+    peaksPerSec: 25,
+    waveformRowHeightPx: 24,
+  },
 } as const;

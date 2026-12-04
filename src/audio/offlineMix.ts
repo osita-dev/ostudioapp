@@ -1,75 +1,137 @@
 /**
  * Offline audio mix for export (M3, Stage 10 layer 5: "offline mix for
- * export"). Renders the original sound of every video slot onto one stereo
- * buffer at the export sample rate — the same slots and trims the preview
- * plays, so picture and sound match (Stage 07). M10 replaces this simple
- * mix with ducking, balance and music. Returns null when there is nothing to
- * hear (empty project, muted originals, fully balanced to music, or no
- * source has a sound track).
+ * export"). Renders the whole sound mix onto one stereo buffer at the
+ * export sample rate — the original audio of every video slot, the music
+ * bed with its auto-ducking ramps, and each transition's sound effect.
+ *
+ * M10: every gain and every schedule comes from audio/mix.ts, the same
+ * pure module the preview graph runs on (balanceGains / duckSpansFor /
+ * scheduleDuck / sfxEvents), so preview and export sound the same
+ * (Stage 13 M10 done-when). The preview's active-clip rule — only the slot
+ * on screen carries original sound, the outgoing half of a fade is muted —
+ * is mirrored here (an outgoing clip stops at the next slot's start), so
+ * the two paths stay identical. Returns null when there is nothing to
+ * hear (empty project, muted originals fully balanced away, no music, no
+ * sound effects, or no source with a sound track).
  */
 import { config } from "@/config";
-import type { Project, Slot } from "@/engine/types";
+import { balanceGains, duckSpansFor, scheduleDuck, sfxEvents } from "@/audio/mix";
+import { synthSfx } from "@/audio/synth";
+import type { MediaAnalysis, Project, Slot } from "@/engine/types";
 import { resolveSpeed } from "@/presets/registry";
 import type { PoolItem } from "@/render/mediaPool";
 import { projectDuration } from "@/render/timeline";
 import { readOpfsFile } from "@/storage/opfs";
+
+/** What the store hands the mixer beyond the Project (appStore.loadSoundExtras). */
+export interface OfflineMixExtras {
+  /** Ducking reads each clip's speechRanges from these. */
+  analyses?: ReadonlyMap<string, MediaAnalysis> | undefined;
+  /** OPFS path of the attached track's stored copy. */
+  musicPath?: string | null;
+}
 
 /** Constant playback rate for a slot (M2 registers only constant-rate presets). */
 function speedRate(slot: Slot): number {
   return resolveSpeed(slot.speed.id)?.(0, slot.speed.params ?? {}).rate ?? 1;
 }
 
-export async function mixOffline(project: Project, media: PoolItem[]): Promise<AudioBuffer | null> {
-  if (project.mix.muteOriginal) return null;
+export async function mixOffline(
+  project: Project,
+  media: PoolItem[],
+  extras?: OfflineMixExtras,
+): Promise<AudioBuffer | null> {
   const duration = projectDuration(project);
   if (project.slots.length === 0 || duration <= 0) return null;
 
-  // balance: 0 = original only, 1 = music only (MixSettings). Without music
-  // (M5) the original simply fades out as the slider moves right.
-  const gainLevel = Math.min(1, Math.max(0, 1 - project.mix.balance));
-  if (gainLevel <= 0) return null;
-
+  const { original, music } = balanceGains(project.mix);
+  const spans = duckSpansFor(project, extras?.analyses);
+  const effects = sfxEvents(project);
+  const wantsMusic = project.music !== undefined && (extras?.musicPath ?? null) !== null;
   const sampleRate = config.export.audioSampleRate;
+
   const context = new OfflineAudioContext(2, Math.ceil(duration * sampleRate), sampleRate);
   const byId = new Map(media.map((item) => [item.id, item]));
   const slots = project.slots;
   let scheduled = 0;
 
-  for (let index = 0; index < slots.length; index++) {
-    const slot = slots[index];
-    const item = byId.get(slot.mediaId);
-    if (!item || item.kind !== "video" || slot.sourceOut <= slot.sourceIn) continue;
+  // ---- Original clip sound (balance + double tick ride this gain) -------
+  if (original > 0) {
+    for (let index = 0; index < slots.length; index++) {
+      const slot = slots[index];
+      const item = byId.get(slot.mediaId);
+      if (!item || item.kind !== "video" || slot.sourceOut <= slot.sourceIn) continue;
 
-    // Preview lets only the slot on screen carry sound: an outgoing clip
-    // goes silent the moment the next slot starts (M2 rule; M10's real mix
-    // replaces this). No overlapping sources, so fades stay click-free.
-    const next = slots[index + 1];
-    const audibleUntil = next ? next.start : slot.start + slot.duration;
-    const playFor = Math.min(slot.duration, Math.max(0, audibleUntil - slot.start));
-    if (playFor <= 0) continue;
+      // Same rule as the preview: only the slot on screen carries sound —
+      // an outgoing clip goes silent the moment the next slot starts, so
+      // there are no overlapping sources and fades stay click-free.
+      const next = slots[index + 1];
+      const audibleUntil = next ? next.start : slot.start + slot.duration;
+      const playFor = Math.min(slot.duration, Math.max(0, audibleUntil - slot.start));
+      if (playFor <= 0) continue;
 
-    try {
-      const bytes = await readOpfsFile(item.opfsPath);
-      const buffer = await context.decodeAudioData(await bytes.arrayBuffer());
-      const rate = speedRate(slot);
-      const offset = Math.min(slot.sourceIn, buffer.duration);
-      const sourceEnd = Math.min(slot.sourceOut, buffer.duration);
-      const availableSec = sourceEnd > offset ? (sourceEnd - offset) / rate : 0;
-      if (availableSec <= 0) continue;
+      try {
+        const bytes = await readOpfsFile(item.opfsPath);
+        const buffer = await context.decodeAudioData(await bytes.arrayBuffer());
+        const rate = speedRate(slot);
+        const offset = Math.min(slot.sourceIn, buffer.duration);
+        const sourceEnd = Math.min(slot.sourceOut, buffer.duration);
+        const availableSec = sourceEnd > offset ? (sourceEnd - offset) / rate : 0;
+        if (availableSec <= 0) continue;
 
-      const source = context.createBufferSource();
-      source.buffer = buffer;
-      source.playbackRate.value = rate;
-      const gain = context.createGain();
-      gain.gain.value = gainLevel;
-      source.connect(gain).connect(context.destination);
-      source.start(slot.start, offset, Math.min(playFor, availableSec));
-      scheduled += 1;
-    } catch (error) {
-      // No decodable sound in this file (still image, silent clip): the slot
-      // simply exports without audio instead of failing the whole export.
-      console.warn(`No exportable audio for media ${slot.mediaId}`, error);
+        const source = context.createBufferSource();
+        source.buffer = buffer;
+        source.playbackRate.value = rate;
+        const gain = context.createGain();
+        gain.gain.value = original;
+        source.connect(gain).connect(context.destination);
+        source.start(slot.start, offset, Math.min(playFor, availableSec));
+        scheduled += 1;
+      } catch (error) {
+        // No decodable sound in this file (silent clip): the slot simply
+        // exports without audio instead of failing the whole export.
+        console.warn(`No exportable audio for media ${slot.mediaId}`, error);
+      }
     }
+  }
+
+  // ---- Music bed with the shared ducking automation (FR-20/21) ----------
+  if (wantsMusic && project.music && extras?.musicPath && music > 0) {
+    try {
+      const bytes = await readOpfsFile(extras.musicPath);
+      const buffer = await context.decodeAudioData(await bytes.arrayBuffer());
+      const inTrack = project.music.offset; // track position at project time 0
+      if (inTrack < buffer.duration) {
+        const gain = context.createGain();
+        gain.connect(context.destination);
+        // ctx time 0 == project time 0 — the same scheduler the preview
+        // anchors at its play position (audio/mix.ts).
+        scheduleDuck(gain.gain, spans, music, 0, 0, duration);
+        const source = context.createBufferSource();
+        source.buffer = buffer;
+        source.connect(gain);
+        source.start(0, inTrack, buffer.duration - inTrack);
+        scheduled += 1;
+      }
+    } catch (error) {
+      console.warn("No exportable music track", error);
+    }
+  }
+
+  // ---- Transition sound effects (FR-23: at the transition time) ---------
+  for (const event of effects) {
+    if (event.time >= duration) continue; // past the cut: nothing to play into
+    const pcm = synthSfx(event.file, sampleRate);
+    if (!pcm) continue;
+    const buffer = context.createBuffer(1, pcm.length, sampleRate);
+    buffer.copyToChannel(pcm, 0);
+    const source = context.createBufferSource();
+    const gain = context.createGain();
+    gain.gain.value = config.sound.sfxGain;
+    source.buffer = buffer;
+    source.connect(gain).connect(context.destination);
+    source.start(event.time);
+    scheduled += 1;
   }
 
   if (scheduled === 0) return null;

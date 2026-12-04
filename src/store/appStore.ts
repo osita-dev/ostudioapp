@@ -52,7 +52,7 @@ import {
   type TrimValues,
 } from "@/engine/slotEdit";
 import { DEFAULT_STYLE_ID, getStyle } from "@/engine/styles";
-import type { AnalysisWindow, BeatMap, MediaAnalysis, PresetRef, Project } from "@/engine/types";
+import type { AnalysisWindow, BeatMap, MediaAnalysis, MixSettings, PresetRef, Project } from "@/engine/types";
 import type { PoolItem } from "@/render/mediaPool";
 import { getAnalysis, putAnalysis, putBeatMap, type MediaItem } from "@/storage/db";
 
@@ -196,6 +196,8 @@ interface AppState {
   deleteSlot(index: number): void;
   /** M9 Flow D: toggle one slot's lock icon — one undo step. */
   toggleSlotLock(index: number): void;
+  /** M10 Sound drawer (FR-20/21/22): one committed change — one undo step. */
+  setMix(patch: Partial<MixSettings>): void;
   /** M9 FR-26: import more media with the red + and append it to the end. */
   addMedia(files: File[]): Promise<{ added: number; failures: ImportFailure[] }>;
   /** M9: swap a slot's clip for a newly imported file — one undo step. */
@@ -343,6 +345,22 @@ function withHistory(state: {
 }
 
 /**
+ * M10 Flow G: attaching a track switches the balance to the audible default
+ * (flagged call — Stage 08's 0 = original only would leave music silent);
+ * detaching returns to original-only. The rest of the mix (ducking switch,
+ * double tick) is always the user's own. A beats-found re-snap of the track
+ * already attached leaves a balance the user has since moved alone.
+ */
+function balanceFor(active: Project, music: { mediaId: string; offset: number } | undefined): MixSettings {
+  const balance = music
+    ? active.music?.mediaId === music.mediaId
+      ? active.mix.balance
+      : config.sound.balanceWithMusic
+    : 0;
+  return balance === active.mix.balance ? active.mix : { ...active.mix, balance };
+}
+
+/**
  * M7 Flow G: rebuild the edit from the batch's inputs against `beatMap` (or
  * the default tempo grid when it is null), keeping the user's mix, text and
  * name — "beats are found, the edit re-snaps to them" (Stage 05 Flow G).
@@ -356,8 +374,11 @@ function resnapProject(
 ): Project | null {
   const { activeProject, buildInputs } = state;
   if (!activeProject) return activeProject;
+  const mix = balanceFor(activeProject, music);
   if (!buildInputs) {
-    return music ? { ...activeProject, music } : withoutMusic(activeProject);
+    if (music) return { ...activeProject, music, mix };
+    const stripped = withoutMusic(activeProject);
+    return stripped ? { ...stripped, mix } : null;
   }
   const rebuilt = buildProject({
     ...buildInputs,
@@ -368,11 +389,50 @@ function resnapProject(
   });
   const merged = {
     ...rebuilt,
-    mix: activeProject.mix,
+    mix,
     text: activeProject.text,
     name: activeProject.name,
   };
   return music ? { ...merged, music } : merged;
+}
+
+/**
+ * M10: what the audio paths need beyond the Project itself — each slot's
+ * cached analysis (ducking reads its speechRanges) and the attached track's
+ * OPFS path (preview and export decode the same bytes). Analyses are cached
+ * per media id for the session, so every preview re-attach after a trim or
+ * reorder reads IndexedDB once; a record that does not exist yet is simply
+ * not cached, so the next call retries after analysis lands.
+ */
+const analysisCache = new Map<string, MediaAnalysis>();
+
+export async function loadSoundExtras(project: Project): Promise<{
+  analyses: ReadonlyMap<string, MediaAnalysis>;
+  musicPath: string | null;
+}> {
+  const analyses = new Map<string, MediaAnalysis>();
+  for (const id of new Set(project.slots.map((slot) => slot.mediaId))) {
+    const cached = analysisCache.get(id);
+    if (cached) {
+      analyses.set(id, cached);
+      continue;
+    }
+    try {
+      const analysis = await getAnalysis(id);
+      if (analysis) {
+        analysisCache.set(id, analysis);
+        analyses.set(id, analysis);
+      }
+    } catch {
+      // No record: that clip simply ducks nothing (silent / still media).
+    }
+  }
+  const { musicTrack } = useAppStore.getState();
+  const musicPath =
+    musicTrack && project.music && musicTrack.id === project.music.mediaId
+      ? musicTrack.opfsPath
+      : null;
+  return { analyses, musicPath };
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -836,7 +896,16 @@ export const useAppStore = create<AppState>((set, get) => ({
             : slot.camera;
     // Picking the row that is already active spends no undo step.
     if ((current?.id ?? null) === (value?.id ?? null)) return;
-    const slots = withPreset(activeProject.slots, index, field, value, media);
+    // FR-23: switching the transition re-derives the slot's sound effect
+    // from the active style's map (M10).
+    const slots = withPreset(
+      activeProject.slots,
+      index,
+      field,
+      value,
+      media,
+      field === "transitionOut" ? getStyle(activeProject.style).allowed.sfx : undefined,
+    );
     set((state) => ({ ...withHistory(state), activeProject: { ...activeProject, slots } }));
   },
 
@@ -868,6 +937,28 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!activeProject || !activeProject.slots[index]) return;
     const slots = toggleLock(activeProject.slots, index);
     set((state) => ({ ...withHistory(state), activeProject: { ...activeProject, slots } }));
+  },
+
+  setMix: (patch) => {
+    const { activeProject } = get();
+    if (!activeProject) return;
+    const current = activeProject.mix;
+    const mix: MixSettings = {
+      ducking: patch.ducking ?? current.ducking,
+      balance:
+        patch.balance === undefined
+          ? current.balance
+          : Math.min(1, Math.max(0, patch.balance)),
+      muteOriginal: patch.muteOriginal ?? current.muteOriginal,
+    };
+    // Picking the state that is already set spends no undo step (M8 rule).
+    if (
+      mix.ducking === current.ducking &&
+      mix.balance === current.balance &&
+      mix.muteOriginal === current.muteOriginal
+    )
+      return;
+    set((state) => ({ ...withHistory(state), activeProject: { ...activeProject, mix } }));
   },
 
   addMedia: async (files) => {

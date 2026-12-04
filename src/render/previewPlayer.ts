@@ -11,8 +11,10 @@
  * stays light (Stage 10 performance budget).
  */
 import { config } from "@/config";
-import type { Project } from "@/engine/types";
+import { duckSpansFor, sfxEvents, type DuckSpan } from "@/audio/mix";
+import type { Project, MediaAnalysis } from "@/engine/types";
 import { PreviewAudio } from "@/audio/previewGraph";
+import { readOpfsFile } from "@/storage/opfs";
 import type { MediaPool, PoolItem } from "./mediaPool";
 import {
   activeSlotIndex,
@@ -22,6 +24,12 @@ import {
 } from "./timeline";
 
 export type PlayerStatus = "idle" | "loading" | "ready" | "playing" | "paused" | "error";
+
+/** M10: what the mix needs beyond the Project (appStore.loadSoundExtras). */
+export interface AttachSound {
+  analyses?: ReadonlyMap<string, MediaAnalysis> | undefined;
+  musicPath?: string | null;
+}
 
 export interface PlayerSnapshot {
   status: PlayerStatus;
@@ -54,10 +62,18 @@ export class PreviewPlayer {
   private offset = 0; // project time at the anchor
   private time = 0; // last project time rendered
   private lastEmittedTenth = -1;
+  /** M10: the mix's time events, computed once per attach from the extras. */
+  private duckSpans: readonly DuckSpan[] = [];
+  private sfxList: ReturnType<typeof sfxEvents> = [];
 
   onSnapshot: (snapshot: PlayerSnapshot) => void = () => {};
 
-  async attach(container: HTMLElement, project: Project, media: PoolItem[]): Promise<void> {
+  async attach(
+    container: HTMLElement,
+    project: Project,
+    media: PoolItem[],
+    sound?: AttachSound,
+  ): Promise<void> {
     this.teardown();
     const epoch = ++this.epoch;
     this.project = project;
@@ -66,6 +82,19 @@ export class PreviewPlayer {
     this.offset = 0;
     this.time = 0;
     this.lastEmittedTenth = -1;
+    // M10: one place computes the duck spans and effect events for both
+    // the bed automation and the scheduled sound effects.
+    this.duckSpans = duckSpansFor(project, sound?.analyses);
+    this.sfxList = sfxEvents(project);
+    this.audio.setMix(project.mix);
+    const musicTask = sound?.musicPath
+      ? readOpfsFile(sound.musicPath)
+          .then((bytes) => bytes.arrayBuffer())
+          .then((bytes) => this.audio.setMusic(bytes))
+          .catch(() => {
+            // Unreadable track: preview runs without a bed (the drawer already said so).
+          })
+      : Promise.resolve();
     this.emit({ status: "loading", time: 0, duration, error: null });
 
     if (project.slots.length === 0) {
@@ -104,6 +133,8 @@ export class PreviewPlayer {
       this.pinAround(0);
       const firstItem = this.media.get(first.mediaId);
       if (firstItem) await pool.load(firstItem);
+      // The bed must be decoded before "ready" — Play starts it immediately.
+      await musicTask;
       if (epoch !== this.epoch) return;
 
       this.update(0, false);
@@ -125,6 +156,9 @@ export class PreviewPlayer {
     }
     if (this.offset >= this.snapshot.duration) this.offset = 0; // replay from the top
     this.clockAnchor = this.audio.now();
+    // M10: the bed and its duck automation, plus the transition effects,
+    // are scheduled from this anchor — the same events the export plays.
+    this.startBed(this.offset);
     this.update(this.offset, true);
     this.emit({ ...this.snapshot, status: "playing", time: this.offset });
     this.loop();
@@ -135,6 +169,8 @@ export class PreviewPlayer {
     if (this.raf) cancelAnimationFrame(this.raf);
     this.raf = 0;
     this.offset = this.time;
+    this.audio.stopMusic();
+    this.audio.stopSfx();
     this.update(this.time, false);
     this.emit({ ...this.snapshot, status: "paused", time: this.time });
   }
@@ -149,7 +185,11 @@ export class PreviewPlayer {
     if (!this.stage || this.snapshot.status === "error") return;
     const target = Math.max(0, Math.min(t, this.snapshot.duration));
     this.offset = target;
-    if (this.snapshot.status === "playing") this.clockAnchor = this.audio.now();
+    if (this.snapshot.status === "playing") {
+      // Re-anchor the clock and reschedule the bed/effects at the new spot.
+      this.clockAnchor = this.audio.now();
+      this.startBed(target);
+    }
     this.update(target, this.snapshot.status === "playing");
     this.emit({ ...this.snapshot, time: target });
   }
@@ -193,8 +233,30 @@ export class PreviewPlayer {
     if (this.raf) cancelAnimationFrame(this.raf);
     this.raf = 0;
     this.offset = this.snapshot.duration;
+    this.audio.stopMusic();
+    this.audio.stopSfx();
     this.update(this.snapshot.duration, false);
     this.emit({ ...this.snapshot, status: "paused", time: this.snapshot.duration });
+  }
+
+  /**
+   * M10: (re)schedule the music bed — its ducking automation anchored at
+   * `projectTime` — and every future transition effect, for playback that
+   * starts here. play() and seek()-while-playing both call this, so the
+   * preview schedules the same events at the same times as the offline
+   * export does (Stage 13 done-when: preview and export sound the same).
+   */
+  private startBed(projectTime: number): void {
+    const project = this.project;
+    if (!project) return;
+    this.audio.startMusic(
+      this.clockAnchor,
+      projectTime,
+      project.music?.offset ?? 0,
+      this.duckSpans,
+      this.snapshot.duration,
+    );
+    this.audio.startSfx(this.sfxList, this.clockAnchor, projectTime, this.snapshot.duration);
   }
 
   /** Pin the slots around `index`, open anything missing, sync, render, emit. */
@@ -245,8 +307,11 @@ export class PreviewPlayer {
           // not seekable yet — the next frame retries
         }
       }
-      // Only the clip on screen carries sound; the outgoing half of a fade is
-      // muted (Stage 07 M10 will replace this with the real mix).
+      // The active-clip rule (Stage 07): only the clip on screen carries
+      // original sound — the outgoing half of a fade is muted, which is the
+      // same rule the offline export renders (M10 parity). Balance and the
+      // double-tick mute ride this element's gain node instead, set once
+      // per attach by PreviewAudio.setMix.
       video.muted = id !== activeId;
       if (!playing) {
         if (!video.paused) video.pause();
