@@ -9,6 +9,10 @@
  * Photos only: no analysis wait, the editor is up in seconds. The pure trim
  * and reflow math that these gestures run on is unit-proven in
  * tests/slotEdit.test.ts (Stage 15).
+ *
+ * Two more tests cover the indicator itself: it travels along the ruler
+ * while the preview plays, and it can be dragged back and forth to scrub —
+ * a view position that (correctly) spends no undo step.
  */
 import { basename } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
@@ -37,7 +41,7 @@ async function openEditor(page: Page): Promise<void> {
 /** The filmstrip's slots, in timeline order. */
 const slots = (page: Page) => page.locator('[data-testid^="timeline-slot-"]');
 
-test("the timeline shows every clip, a centre playhead, a ruler and the red +", async ({ page }) => {
+test("the timeline shows every clip, a playhead, a ruler and the red +", async ({ page }) => {
   await openEditor(page);
   await expect(page.getByTestId("timeline")).toBeVisible();
   await expect(slots(page)).toHaveCount(4); // keepOrder build: capture order, 3 s each
@@ -292,4 +296,31 @@ test("the playhead moves along the ruler while the preview plays", async ({ page
   const held = ((await playhead.boundingBox())?.x) ?? 0;
   await page.waitForTimeout(500);
   expect(((await playhead.boundingBox())?.x) ?? 0).toBe(held);
+});
+
+test("the playhead can be dragged back and forth to scrub the preview", async ({ page }) => {
+  await openEditor(page);
+  await expect(page.getByRole("button", { name: "Play" })).toBeEnabled({ timeout: 30_000 });
+  const time = page.getByTestId("preview-time");
+  await expect(time).toHaveText(/^0:00\.\d$/);
+  const playhead = page.getByTestId("playhead");
+
+  // Grab the indicator and slide 120 px right — 3 s at 40 px/s.
+  const box = (await playhead.boundingBox()) as { x: number; y: number; width: number; height: number };
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 120, box.y + box.height / 2, { steps: 10 });
+  await page.mouse.up();
+  await expect(time).toHaveText(/^0:0[2-3]\.\d$/); // forward, as the finger took it
+
+  // Slide it back the same distance — the preview returns to the start.
+  const there = (await playhead.boundingBox()) as { x: number; y: number; width: number; height: number };
+  await page.mouse.move(there.x + there.width / 2, there.y + there.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(there.x + there.width / 2 - 120, there.y + there.height / 2, { steps: 10 });
+  await page.mouse.up();
+  await expect(time).toHaveText(/^0:00\.\d$/); // back where it began
+
+  // Scrubbing spent no history: undo is still disabled (it is not an edit).
+  await expect(page.getByTestId("undo")).toBeDisabled();
 });

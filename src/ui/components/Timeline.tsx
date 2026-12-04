@@ -5,6 +5,9 @@
  * exists" — the waveform row arrives with M10 (its done-when names it).
  * References: screenshots 023140 (playhead + ruler), 023633/023646 (the
  * selected clip's bracket handles), 022821 (the contiguous filmstrip).
+ * The playhead tracks the current moment: it travels along the ruler
+ * while the preview plays, and grabbing it slides it back and forth to
+ * scrub (a view position — never an undo step).
  *
  * Flow E lives here: a tap selects and opens the slot panel, a mouse drag
  * past `dragThresholdPx` (or a `longPressMs` touch lift) reorders the slot,
@@ -61,6 +64,8 @@ const Timeline = ({ selected, onSelect, info }: TimelineProps) => {
   const { toast } = useToast();
   const project = useAppStore((s) => s.activeProject);
   const time = usePlayerStore((s) => s.time);
+  const duration = usePlayerStore((s) => s.duration);
+  const seek = usePlayerStore((s) => s.seek);
   const addMedia = useAppStore((s) => s.addMedia);
   const moveSlot = useAppStore((s) => s.moveSlot);
   const trimSlot = useAppStore((s) => s.trimSlot);
@@ -80,6 +85,44 @@ const Timeline = ({ selected, onSelect, info }: TimelineProps) => {
   const [dragging, setDragging] = useState<number | null>(null);
   const [dropping, setDropping] = useState<number | null>(null);
   const [draft, setDraft] = useState<{ index: number; values: TrimValues } | null>(null);
+  const [scrubbing, setScrubbing] = useState(false);
+
+  /**
+   * Scrub gesture: grab the playhead and slide it left/right to move the
+   * preview (Stage 06 "for play and read"). Time is taken as a delta from
+   * the grab point, so it never depends on the view following along — no
+   * feedback loop, no jumps. Seeking is a view position, not an edit: it
+   * never spends an undo step.
+   */
+  const scrubRef = useRef<{ startX: number; base: number; last: number } | null>(null);
+
+  const scrubDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.stopPropagation(); // never starts a tap-select or a reorder
+    event.currentTarget.setPointerCapture(event.pointerId);
+    scrubRef.current = { startX: event.clientX, base: time, last: time };
+    setScrubbing(true);
+  };
+
+  const scrubMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    const gesture = scrubRef.current;
+    if (!gesture) return;
+    const target = Math.max(
+      0,
+      Math.min(duration, gesture.base + (event.clientX - gesture.startX) / px),
+    );
+    if (Math.abs(target - gesture.last) < 1e-3) return; // skip jitter-free repeats
+    gesture.last = target;
+    seek(target);
+  };
+
+  const scrubUp = (event: React.PointerEvent<HTMLDivElement>) => {
+    scrubRef.current = null;
+    setScrubbing(false);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  };
 
   const writeDraft = (next: { index: number; values: TrimValues } | null) => {
     draftRef.current = next;
@@ -302,14 +345,27 @@ const Timeline = ({ selected, onSelect, info }: TimelineProps) => {
           <div ref={scrollRef} className="overflow-x-auto overflow-y-hidden">
             <div className="relative w-max pr-6">
               {/* Stage 06: the playhead — a line at the current moment that
-                  moves along the ruler while the preview plays. It lives in
-                  the strip's own coordinates, so it stays glued to the right
-                  position through free scrolling and rebuilds alike. */}
+                  moves along the ruler while the preview plays, and slides
+                  under your finger when grabbed (scrub back and forth). It
+                  lives in the strip's own coordinates, so it stays glued to
+                  the right position through free scrolling and rebuilds
+                  alike. The wide invisible zone makes it easy to grab; the
+                  glide only applies during playback, so a drag lands
+                  exactly where the finger puts it. */}
               <div
                 data-testid="playhead"
-                className="pointer-events-none absolute inset-y-0 z-30 w-0.5 -translate-x-1/2 rounded bg-white shadow-[0_0_4px_rgba(0,0,0,0.6)] transition-[left] duration-100 ease-linear"
+                className={[
+                  "absolute inset-y-0 z-30 w-4 -translate-x-1/2 cursor-grab touch-none select-none active:cursor-grabbing",
+                  scrubbing ? "" : "transition-[left] duration-100 ease-linear",
+                ].join(" ")}
                 style={{ left: time * px }}
-              />
+                onPointerDown={scrubDown}
+                onPointerMove={scrubMove}
+                onPointerUp={scrubUp}
+                onPointerCancel={scrubUp}
+              >
+                <span className="pointer-events-none absolute inset-y-0 left-1/2 w-0.5 -translate-x-1/2 rounded bg-white shadow-[0_0_4px_rgba(0,0,0,0.6)]" />
+              </div>
               {/* The filmstrip: contiguous slot thumbnails (reference 022821). */}
               <div className="flex h-14 bg-black/30">
                 {slots.map((slot, index) => {

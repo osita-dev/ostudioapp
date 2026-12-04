@@ -18,6 +18,7 @@ interface PlayerStore extends PlayerSnapshot {
   attach(container: HTMLElement, project: Project, media: PoolItem[]): Promise<void>;
   toggle(): Promise<void>;
   pause(): void;
+  seek(time: number): void;
   destroy(): void;
 }
 
@@ -37,6 +38,10 @@ export const usePlayerStore = create<PlayerStore>((set) => ({
     // The export sheet opens on a paused preview (M3): nothing moves behind
     // the dimmed backdrop while the sheet is up.
     player?.pause();
+  },
+  seek: (time) => {
+    // Scrubbing: the timeline's playhead drags to a moment (Stage 06).
+    player?.seek(time);
   },
   destroy: () => {
     player?.destroy();

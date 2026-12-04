@@ -139,6 +139,21 @@ export class PreviewPlayer {
     this.emit({ ...this.snapshot, status: "paused", time: this.time });
   }
 
+  /**
+   * Jump to a moment (Stage 06: dragging the timeline's playhead scrubs the
+   * preview back and forth while editing). Playback continues from the new
+   * position when it was playing; when paused it just renders the frame
+   * there, and a later play() resumes from the same spot.
+   */
+  seek(t: number): void {
+    if (!this.stage || this.snapshot.status === "error") return;
+    const target = Math.max(0, Math.min(t, this.snapshot.duration));
+    this.offset = target;
+    if (this.snapshot.status === "playing") this.clockAnchor = this.audio.now();
+    this.update(target, this.snapshot.status === "playing");
+    this.emit({ ...this.snapshot, time: target });
+  }
+
   destroy(): void {
     this.teardown();
     this.epoch++;
