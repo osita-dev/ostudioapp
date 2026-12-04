@@ -324,3 +324,44 @@ test("the playhead can be dragged back and forth to scrub the preview", async ({
   // Scrubbing spent no history: undo is still disabled (it is not an edit).
   await expect(page.getByTestId("undo")).toBeDisabled();
 });
+
+/**
+ * Mobile tap-through regression (found on a phone): the panel used to open
+ * during the slot's `pointerup`, so the touch's compatibility `click` was
+ * dispatched against the freshly rendered panel and landed on Delete —
+ * "tap a clip, Clip deleted." Selection now happens on the click itself,
+ * which is the last event of the tap, so the panel cannot appear under the
+ * finger in time. Real touch events at a phone viewport.
+ */
+test.describe("touch: a tap opens the panel, it never deletes", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  test("tapping clips (first and neighbour) selects them without deleting", async ({ page }) => {
+    await openEditor(page);
+    const count = () => page.locator('[data-testid^="timeline-slot-"]').count();
+
+    // Tap the first clip: the panel opens and all four clips survive.
+    const first = page.getByTestId("timeline-slot-0");
+    let box = (await first.boundingBox()) as { x: number; y: number; width: number; height: number };
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(page.getByTestId("slot-panel")).toBeVisible();
+    await expect(page.getByTestId("slot-panel")).toContainText("Clip 1");
+    await page.waitForTimeout(250); // give any trailing click time to land
+    await expect(page.getByText("Clip deleted.", { exact: true })).toHaveCount(0);
+    expect(await count()).toBe(4);
+
+    // Tap a neighbour: it becomes the selection — still nothing deleted.
+    const third = page.getByTestId("timeline-slot-2");
+    box = (await third.boundingBox()) as { x: number; y: number; width: number; height: number };
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(page.getByTestId("slot-panel")).toContainText("Clip 3");
+    await page.waitForTimeout(250);
+    await expect(page.getByText("Clip deleted.", { exact: true })).toHaveCount(0);
+    expect(await count()).toBe(4);
+
+    // The panel's own controls still work: Lock toggles under a real tap.
+    await page.getByTestId("slot-lock").tap();
+    await expect(page.getByTestId("slot-lock")).toHaveAttribute("aria-pressed", "true");
+    expect(await count()).toBe(4);
+  });
+});
