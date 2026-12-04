@@ -83,6 +83,14 @@ const Timeline = ({ selected, onSelect, info }: TimelineProps) => {
   const trimRef = useRef<TrimState | null>(null);
   const draftRef = useRef<{ index: number; values: TrimValues } | null>(null);
   const dropRef = useRef<number | null>(null);
+
+  /**
+   * A gesture that lifted (reorder or trim) still emits a `click` on
+   * release. Tap-selection lives on `click` (see the slot's onClick), so
+   * this flag swallows that trailing click. Cleared on every pointerdown,
+   * so it can never leak into a genuine later tap.
+   */
+  const tapMoved = useRef(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const [dragging, setDragging] = useState<number | null>(null);
@@ -188,6 +196,7 @@ const Timeline = ({ selected, onSelect, info }: TimelineProps) => {
 
   const slotDown = (event: React.PointerEvent<HTMLDivElement>, index: number) => {
     if (event.button !== 0) return;
+    tapMoved.current = false; // fresh sequence: its click may select
     const rects = itemRefs.current.map((element) =>
       element ? element.getBoundingClientRect() : ({ left: 0, right: 0, width: 0 } as DOMRect),
     );
@@ -258,9 +267,15 @@ const Timeline = ({ selected, onSelect, info }: TimelineProps) => {
         moveSlot(gesture.from, to);
         if (selected === gesture.from) onSelect(to); // the panel follows the clip
       }
-    } else {
-      onSelect(gesture.from); // a tap opens the slot panel (Stage 06)
+      tapMoved.current = true; // the sequence still emits a click — swallow it
     }
+    // A plain tap does NOT select here: it selects on the following `click`
+    // (the slot's onClick below). Selecting in pointerup rendered the slot
+    // panel between that event and the touch's compatibility click, which
+    // then landed on panel controls — on mobile it hit Delete and deleted
+    // the clip you had just tapped ("ghost click" / tap-through). Selecting
+    // during `click` means the panel renders after the last event of the
+    // tap, so nothing can appear under the finger in time to be hit.
     dropRef.current = null;
     setDragging(null);
     setDropping(null);
@@ -270,6 +285,7 @@ const Timeline = ({ selected, onSelect, info }: TimelineProps) => {
     const gesture = dragRef.current;
     dragRef.current = null;
     if (gesture?.longPress) window.clearTimeout(gesture.longPress);
+    tapMoved.current = false; // no click follows a cancel
     dropRef.current = null;
     setDragging(null);
     setDropping(null);
@@ -434,6 +450,18 @@ const Timeline = ({ selected, onSelect, info }: TimelineProps) => {
                       onPointerMove={slotMove}
                       onPointerUp={slotUp}
                       onPointerCancel={slotCancel}
+                      onClick={() => {
+                        // The tap's click — the LAST event of the sequence —
+                        // opens the panel (Stage 06: a tap opens the slot
+                        // panel). Running after dispatch means the panel can
+                        // never be under the tap that created it (mobile
+                        // tap-through guard, see slotUp).
+                        if (tapMoved.current) {
+                          tapMoved.current = false;
+                          return; // the trailing click of a drag, not a tap
+                        }
+                        onSelect(index);
+                      }}
                     >
                       {media?.thumb ? (
                         <img
