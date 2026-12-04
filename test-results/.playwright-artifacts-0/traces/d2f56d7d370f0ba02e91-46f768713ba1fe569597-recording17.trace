@@ -1,1 +1,0 @@
-{"version":10,"type":"context-options","origin":"library","browserName":"","playwrightVersion":"1.65.1","options":{},"platform":"win32","wallTime":1796357792073,"monotonicTime":52775.854,"sdkLanguage":"javascript","title":"editor.spec.ts:180 › deleting a clip is one undo step and the last clip cannot go"}

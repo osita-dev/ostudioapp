@@ -1,1 +1,0 @@
-{"version":10,"type":"context-options","origin":"library","browserName":"","playwrightVersion":"1.65.1","options":{},"platform":"win32","wallTime":1796357798918,"monotonicTime":59621.177,"sdkLanguage":"javascript","title":"editor.spec.ts:213 › the red + adds clips at the end and the whole add is one undo step"}

@@ -1,1 +1,0 @@
-{"version":10,"type":"context-options","origin":"library","browserName":"","playwrightVersion":"1.65.1","options":{},"platform":"win32","wallTime":1796357809160,"monotonicTime":69863.196,"sdkLanguage":"javascript","title":"editor.spec.ts:253 › locking from the strip and from the panel is one undo step each"}

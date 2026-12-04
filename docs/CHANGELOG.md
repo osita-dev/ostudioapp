@@ -2,6 +2,77 @@
 
 All notable changes to O Studio, newest first. Format follows Keep a Changelog loosely.
 
+## [0.10.0] — 2026-12-04 — M9 Timeline, trim, slot panel
+
+### Added
+
+- Timeline (Stage 05 Flow E / Stage 06 screen 5, reference 023140): the red + add button,
+  the filmstrip of slots with thumbnails, per-slot lock icons, a centre playhead and a
+  ruler marked in m:ss; every slot carries its name and seconds in its aria label
+  (`Clip N, name, X.X seconds[, locked]`). A tapped slot gets the mint selection ring and
+  trim handles on both edges (reference 023633/023646).
+  (`src/ui/components/Timeline.tsx`, `config.timeline`.)
+- Trim handles: dragging either edge moves `sourceIn`/`sourceOut` — video duration =
+  span/rate, photo duration = span — clamped to `config.holds` (photo 2–5 s, video 1–8 s);
+  a draft value renders live during the drag and one history entry is spent per pointerup
+  (a move that changes nothing spends none).
+- Slot panel (Stage 06 screen 5): a non-modal sheet between the timeline and the tool row —
+  header `Clip N · name · duration`, then the four dropdown rows Effect / Transition / Speed
+  / Camera and the Replace / Delete / Lock actions; the timeline stays visible with the
+  trim handles on the selected clip.
+  (`src/ui/components/SlotPanel.tsx`.)
+- Speed change keeps the trimmed footage: duration is refit as span/newRate and the span
+  re-clamped so duration = span/rate holds; the Speed row stays disabled until the source's
+  length is known (photo speed is data-only until a video's rate matters).
+- Reorder: a drag past `config.timeline.dragThresholdPx` (6 px, mouse) lifts the whole slot
+  — lock included — to the new position; touch needs the `longPressMs` (350 ms) long-press
+  lift. Manual Flow E edits always win; locks govern automated rebuilds only.
+- Store actions, all through `withHistory` (one action = one history entry):
+  `setSlotPreset` (skips when the id is unchanged, so no wasted undo step), `trimSlot`,
+  `moveSlot`, `deleteSlot` (the LAST clip is blocked — the renderer keeps one clip, toast
+  "This is the last clip."), `toggleSlotLock`, `addMedia` (red + → hidden input → import →
+  FR-9 analysis for videos with the editor's `analysis-banner` + Cancel → head-slice
+  fallback → append at end; one entry per batch) and `replaceSlotMedia` (keeps slot
+  position, presets and old duration clamped, swaps the mediaId, runs FR-9 first).
+- Shared `analyzeVideos()` helper used by startImport and by add/replace (startImport
+  refactored onto it); `src/ui/hooks/useMediaInfo.ts` caches `getAllMedia` +
+  `getThumbnail` session URLs per wanted id.
+- Pure manual-edit helpers in `src/engine/slotEdit.ts`: reflow, trimAfterDrag, speedRefit,
+  withPreset, applyTrim, moveSlot, removeSlot, appendSlots, toggleLock, trimFor,
+  makeAddedSlot; `build.ts` exports `r6`/`refRate`/`fillFor`.
+- Config: `timeline: { pxPerSecond: 40, rulerStepSec: 2, dragThresholdPx: 6,
+  longPressMs: 350 }`.
+
+### Tests
+
+- New `tests/slotEdit.test.ts` (24) — trim clamps to `config.holds` for video and photo,
+  speed refit keeps trimmed footage and re-clamps the span, moveSlot whole-slot travel,
+  delete/append semantics, lock toggles, preset-with-preservation, no-op moves spend no
+  history entry. **175 unit, all passing.**
+- New e2e `tests/e2e/editor.spec.ts` (8): the timeline structure (4 slots, playhead,
+  ruler `0:00`/`0:12`, red +, aria labels); each preset dropdown change (Transition,
+  Speed, Camera) is exactly one undo/redo step with the Effect row reading None;
+  a trim-handle drag (+40 px = +1 s) and its undo/redo; a reorder drag
+  (01,02,03,04 → 02,03,01,04) with undo/redo; delete with undo/redo plus the last-clip
+  toast blocking the final delete while spending nothing; the red + adding two clips as
+  one entry; Replace swapping the media in place as one entry; strip and panel lock
+  toggles each undo/redo. **24 e2e, all passing** — the M9 done-when ("every action in
+  Flow E works and is undoable") line.
+
+### Notes
+
+- Verification: lint clean, **175/175 unit**, build OK, **e2e 24/24**; editor captured at
+  414×896 (`Temp/opencode/shots/16-timeline.png`, `16-slot-panel.png`,
+  `16-slot-dropdown.png`).
+- Flagged M9 calls: the Effect dropdown offers None only until M12 ships effects
+  (`allowed.effects = []`); the music waveform row arrives with M10; the Canvas / Speed /
+  Sound / Text / Effects drawers keep toasting until their milestones; deleting the last
+  clip is blocked (the renderer needs a clip); deleted and replaced files stay in the
+  batch library, so a later shuffle/style may re-pick them; the preview re-attaches and
+  restarts at 0 after every slot-edit commit; photo speed is data-only; trim is clamped to
+  `config.holds`; a speed refit may shrink the trim span; touch reorder needs the
+  long-press lift (device-test in Stage 16).
+
 ## [0.9.0] — 2026-12-04 — M8 Shuffle, locks, order toggle, second style
 
 ### Added
