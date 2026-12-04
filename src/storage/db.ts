@@ -68,6 +68,12 @@ export async function countMedia(): Promise<number> {
   return db.count("media");
 }
 
+/** One media record by id (M11: a restoring draft rebuilds its pool). */
+export async function getMedia(id: string): Promise<MediaItem | undefined> {
+  const db = await getDb();
+  return db.get("media", id);
+}
+
 export async function putThumbnail(key: string, blob: Blob): Promise<void> {
   const db = await getDb();
   await db.put("thumbnails", blob, key);

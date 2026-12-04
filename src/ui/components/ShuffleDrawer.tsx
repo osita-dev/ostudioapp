@@ -53,7 +53,7 @@ const ShuffleDrawer = ({ onClose }: { onClose: () => void }) => {
   return (
     <div data-testid="shuffle-drawer" className="fixed inset-0 z-50 bg-black/70" onClick={onClose}>
       <div
-        className="absolute inset-x-0 bottom-0 rounded-t-2xl border-t border-white/10 bg-editor px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 text-editor-foreground shadow-2xl"
+        className="absolute inset-x-0 bottom-0 rounded-t-2xl border-t border-white/10 bg-editor px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 text-editor-foreground shadow-2xl md:inset-y-0 md:left-auto md:right-0 md:w-[26rem] md:max-w-[90vw] md:rounded-l-2xl md:rounded-tr-none md:border-t-0 md:border-l md:pb-4"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex items-center justify-between">

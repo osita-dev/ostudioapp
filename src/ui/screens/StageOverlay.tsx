@@ -6,6 +6,7 @@
  * only the pill shows (no fake list).
  */
 import { Plus } from "lucide-react";
+import DraftsList from "@/ui/components/DraftsList";
 
 interface StageOverlayProps {
   onNew: () => void;
@@ -36,8 +37,9 @@ const StageOverlay = ({ onNew, onClose }: StageOverlayProps) => (
           <Plus className="h-6 w-6 text-primary-foreground" strokeWidth={2.5} />
         </span>
       </button>
-      {/* Draft cards (date, length, thumbnail, ⋮ menu) and the "N drafts"
-          footer arrive with M11. */}
+      {/* Draft cards (thumbnail, date, length, ⋮ menu) with the "N drafts"
+          footer, M11 (reference 223252). */}
+      <DraftsList />
     </div>
   </div>
 );

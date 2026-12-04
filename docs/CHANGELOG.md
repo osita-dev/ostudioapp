@@ -2,6 +2,63 @@
 
 All notable changes to O Studio, newest first. Format follows Keep a Changelog loosely.
 
+## [0.12.0] — 2026-12-04 — M11 Drafts & responsive layout
+
+### Added
+
+- Drafts (Flow H, FR-28, Stage 06 screen 1): the active project autosaves to the
+  device and Home lists it — thumbnail (first slot's cached media thumbnail),
+  date, length (total slot time as m:ss) and a ⋮ menu with Duplicate and Delete,
+  plus the reference's "N drafts" footer. The same list renders under the NEW
+  pill in the stage overlay (reference 223252). Clicking a card restores that
+  draft; the card's menu stops its click at the portal so choosing an item never
+  opens the draft (React portal bubbling — flagged fix).
+  (`src/ui/components/DraftsList.tsx`, `src/ui/screens/HomeScreen.tsx`,
+  `src/ui/screens/StageOverlay.tsx`.)
+- Storage (Stage 08 / Stage 15): `src/storage/drafts.ts` carries the Zod schema
+  that mirrors `Project` exactly, `migrateDraft`'s version ladder (a record with
+  no version reads as v0 → v1 fills `config.sound.defaults` mix and slot `sfx`
+  null; newer-than-DRAFT_VERSION is refused, never guessed — `DRAFT_VERSION` 1
+  tracks `PROJECT_VERSION`) and the CRUD over `db.ts` (`saveDraft` stamps
+  `updatedAt`, `listDrafts` parses and sorts newest-first skipping corrupt rows
+  without deleting them, `getDraft`/`deleteDraft`/`duplicateDraft`, the
+  `activeDraftId` settings key). Pure migrate/validate stays browser-free so
+  `tests/storage.test.ts` proves save/load/migrate against fake-indexeddb (new
+  dev dependency) running the real `db.ts`.
+- Autosave (FR-28 / Stage 08): every `activeProject` change schedules one
+  debounced write (`config.storage.autosaveMs` 800 ms) in `appStore.ts`, flushed
+  on `visibilitychange`/`pagehide` and when switching or deleting drafts, so at
+  most the debounce window is at risk; the build still writes once, at the end
+  (Stage 07: closing mid-build never corrupts a draft). Boot `init()` (guard
+  flag, StrictMode-safe) reopens the last active draft — flagged: straight into
+  the editor, Home via the back arrow. Restore rebuilds the preview pool, music
+  track, cached beats and the full `BuildInputs` (media/analyses/length/seed/
+  style/locks from IndexedDB records) so shuffle, style and music re-snap work
+  after a reload; a missing or corrupt draft simply stays on Home (proven in
+  `tests/e2e/drafts.spec.ts`). Undo history stays session-scoped (flagged: not
+  persisted across reloads).
+- Responsive behavior (Stage 06:42, FR-31, Stage 13 done-when "the layout
+  adapts at the three sizes"): the editor's body becomes a two-column row at
+  Tailwind `md` (768 px — CSS breakpoint, flagged: not a `config.ts` number):
+  preview + controls + time dock left (46 %, border-r), timeline + slot panel +
+  tool row fill the right column and park along its bottom ("timeline along the
+  bottom with more room"); phone keeps the exact previous stack (same DOM order,
+  wrappers only). The four tool drawers (Music/Style/Shuffle/Sound) dock as
+  full-height 26 rem side panels on `md:` instead of bottom sheets; Home centers
+  its column and its draft grid goes 1/2/3 columns at `sm`/`lg`.
+  (`src/ui/screens/EditorScreen.tsx`, the four drawers.)
+- Tests: `tests/storage.test.ts` (7: round-trip exactness, newest-first list
+  with corrupt-row filter, active id, delete/duplicate, v0→v1 ladder, newer
+  refusal, garbage), `tests/e2e/drafts.spec.ts` (Flow H exact restore incl. a
+  locked clip + ⋮ duplicate/delete + corrupt-boot), and
+  `tests/e2e/responsive.spec.ts` (390/834/1280: bottom sheet vs docked side
+  panel, left/right split geometry).
+
+### Changed
+
+- Home's main column puts CREATE NEW first with the drafts list below it (brief
+  order) and scrolls on overflow; the stage overlay gains the same list.
+
 ## [0.11.0] — 2026-12-04 — M10 Sound: one mix for preview and export
 
 ### Added
@@ -69,6 +126,16 @@ All notable changes to O Studio, newest first. Format follows Keep a Changelog l
   120-BPM track uploads with a drawn SVG path. **28 e2e, all passing** — the M10
   done-when line: preview and export share `mix.ts`'s functions, scheduler and
   gains.
+
+### Changed
+
+- Mobile tap-through fix (owner-reported: tapping a clip on a phone deleted it
+  with a "Clip deleted." toast): the slot panel used to render during
+  `pointerup`, so the touch's trailing compatibility `click` landed on panel
+  controls — Delete. Selection now happens on the tap's `click`, the last event
+  of the sequence, so nothing can appear under the finger in time; a drag's
+  trailing click is swallowed by a flag cleared on every pointerdown. Covered by
+  a touch regression test (390×844, `hasTouch`) in `tests/e2e/editor.spec.ts`.
 
 ### Notes
 

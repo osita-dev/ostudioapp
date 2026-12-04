@@ -6,9 +6,12 @@
  * named steps, with Cancel), the music upload with its beat search (M5,
  * Stage 05 Flow G — M7 re-snaps the edit to the beats it finds), and the M8
  * edits: shuffle, locks, the order toggle, style changes and undo/redo
- * (Flow D/F, Stage 09 step 7: one action, one history entry). Store actions
- * are the only way the UI drives imports, analysis, the length choice,
- * building, music and edits (Stage 09 step 5, Stage 12 layering).
+ * (Flow D/F, Stage 09 step 7: one action, one history entry), and the M11
+ * drafts: boot reopens the last active project, Home lists the device's
+ * drafts, and every project change autosaves debounced (Flow H, FR-28).
+ * Store actions are the only way the UI drives imports, analysis, the
+ * length choice, building, music, edits and drafts (Stage 09 step 5,
+ * Stage 12 layering).
  */
 import { create } from "zustand";
 import { nanoid } from "nanoid";
@@ -54,7 +57,16 @@ import {
 import { DEFAULT_STYLE_ID, getStyle } from "@/engine/styles";
 import type { AnalysisWindow, BeatMap, MediaAnalysis, MixSettings, PresetRef, Project } from "@/engine/types";
 import type { PoolItem } from "@/render/mediaPool";
-import { getAnalysis, putAnalysis, putBeatMap, type MediaItem } from "@/storage/db";
+import { getAnalysis, getBeatMap, getMedia, putAnalysis, putBeatMap, type MediaItem } from "@/storage/db";
+import {
+  deleteDraft as deleteDraftRecord,
+  duplicateDraft as duplicateDraftRecord,
+  getActiveDraftId,
+  getDraft,
+  listDrafts as listDraftRecords,
+  saveDraft,
+  setActiveDraftId,
+} from "@/storage/drafts";
 
 export type Screen = "home" | "stage" | "picker" | "building" | "editor";
 
@@ -206,6 +218,19 @@ interface AppState {
   undo(): void;
   /** M8: step forward again after an undo. */
   redo(): void;
+
+  /** M11 Flow H: the device's draft list for Home (FR-28). */
+  drafts: Project[];
+  /** M11: boot — reopen the last active draft (Flow H step 1). Runs once. */
+  init(): Promise<void>;
+  /** M11: reload the draft list from storage (Home, after a menu action). */
+  refreshDrafts(): Promise<void>;
+  /** M11: open a draft — the editor restores exactly (Flow H step 3). */
+  openDraft(id: string): Promise<{ ok: boolean; reason?: string }>;
+  /** M11: the card's ⋮ menu — delete this draft (Flow H). */
+  deleteDraft(id: string): Promise<void>;
+  /** M11: the card's ⋮ menu — duplicate this draft (Flow H). */
+  duplicateDraft(id: string): Promise<void>;
 }
 
 /**
@@ -435,6 +460,125 @@ export async function loadSoundExtras(project: Project): Promise<{
   return { analyses, musicPath };
 }
 
+/**
+ * M11 Flow H step 3: put a stored Project back into the editor exactly as
+ * it was left. Everything around the Project is reconstructed from
+ * IndexedDB records written during import and build — the preview pool
+ * (including Flow C's skipped clips), the music track with its cached
+ * beats, and the build inputs, so shuffle / style / music re-snap keep
+ * working after a reload (FR-28 "restores exactly"). Any record that is
+ * gone degrades to what remains instead of throwing; a corrupt draft never
+ * crashes the app — the caller stays on Home.
+ */
+async function restoreProject(project: Project): Promise<boolean> {
+  try {
+    // The pool: every batch item still on the device (the skipped ones
+    // stay candidates, exactly like the end of a fresh build).
+    const ids = [...new Set([...project.mediaIds, ...project.skippedMediaIds])];
+    const records = (await Promise.all(ids.map((id) => getMedia(id)))).filter(
+      (item): item is MediaItem & { kind: "video" | "photo" } =>
+        item !== undefined && item.kind !== "audio",
+    );
+    const pool: PoolItem[] = records.map(({ id, kind, opfsPath }) => ({ id, kind, opfsPath }));
+
+    // Music: the track record plus its cached beats (Stage 08 stores).
+    const musicTrack = project.music ? ((await getMedia(project.music.mediaId)) ?? null) : null;
+    const beatMap = project.music ? ((await getBeatMap(project.music.mediaId)) ?? null) : null;
+
+    // Build inputs rebuilt from the same records, so the M8 actions run on
+    // a restored session exactly as they ran on the built one.
+    const analyses = new Map<string, MediaAnalysis>();
+    for (const item of records) {
+      const analysis = await getAnalysis(item.id);
+      if (analysis) {
+        analyses.set(item.id, analysis);
+        analysisCache.set(item.id, analysis);
+      }
+    }
+    const buildInputs: BuildInputs = {
+      media: records.map(({ id, kind, duration, width, height }) => ({
+        id,
+        kind,
+        duration,
+        width,
+        height,
+      })),
+      length: { targetLength: project.targetLength, fitMode: project.fitMode },
+      analyses,
+      beatMap,
+      styleId: project.style,
+      seed: project.seed,
+      now: project.createdAt,
+      projectId: project.id,
+      keepOrder: project.keepOrder,
+      locks: locksFrom(project),
+    };
+
+    useAppStore.setState({
+      screen: "editor",
+      activeProject: project,
+      previewMedia: pool,
+      musicTrack,
+      beatMap,
+      musicPhase: "idle",
+      musicFraction: 0,
+      buildInputs,
+      // A reopened draft starts a fresh undo history (M8: history is
+      // session-scoped — flagged M11 call, not persisted across reloads).
+      history: [],
+      future: [],
+      pending: [],
+      importing: null,
+      analyzing: null,
+      lengthSheet: null,
+      building: null,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** M11 boot: only the first `init()` call may reopen a draft. */
+let booted = false;
+
+/** M11 autosave: the one pending draft write (debounced). */
+let saveTimer: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * M11 Flow H (FR-28): write the active project as a device draft and mark
+ * it as the draft boot reopens. Failures (private mode, quota) never
+ * interrupt the session — the next change simply tries again.
+ */
+async function persistActiveDraft(): Promise<void> {
+  const project = useAppStore.getState().activeProject;
+  if (!project) return;
+  try {
+    await saveDraft(project);
+    await setActiveDraftId(project.id);
+  } catch {
+    // No storage: the session continues without a draft write.
+  }
+}
+
+/** Debounce after the last project change (config.storage.autosaveMs). */
+function scheduleDraftSave(): void {
+  if (saveTimer !== null) clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    void persistActiveDraft();
+  }, config.storage.autosaveMs);
+}
+
+/** Write now (tab hidden / page going away) instead of losing the tail. */
+function flushDraftSave(): void {
+  if (saveTimer !== null) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+  }
+  void persistActiveDraft();
+}
+
 export const useAppStore = create<AppState>((set, get) => ({
   screen: "home",
   pickerTab: "all",
@@ -453,6 +597,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   buildInputs: null,
   history: [],
   future: [],
+  drafts: [],
 
   setScreen: (screen) => set({ screen }),
   setPickerTab: (pickerTab) => set({ pickerTab }),
@@ -1180,4 +1325,104 @@ export const useAppStore = create<AppState>((set, get) => ({
       buildInputs: entry.buildInputs,
     });
   },
+
+  /* ---------------- M11 drafts (Flow H, FR-28) ---------------- */
+
+  init: async () => {
+    // Module-level guard: boot runs once even under StrictMode's double
+    // effects, and only the first call may reopen a draft.
+    if (booted) return;
+    booted = true;
+    try {
+      const id = await getActiveDraftId();
+      if (id) await get().openDraft(id);
+    } catch {
+      // Unreadable storage or draft: stay on Home (Flow H never crashes).
+    }
+  },
+
+  refreshDrafts: async () => {
+    try {
+      set({ drafts: await listDraftRecords() });
+    } catch {
+      set({ drafts: [] });
+    }
+  },
+
+  openDraft: async (id) => {
+    // Write out any pending tail edit of the project being left behind,
+    // so switching drafts within the debounce window loses nothing.
+    flushDraftSave();
+    try {
+      const parsed = await getDraft(id);
+      if (!parsed.ok) return { ok: false, reason: parsed.reason };
+      // A degenerate empty draft has nothing to play — stay Home.
+      if (parsed.project.slots.length === 0) return { ok: false, reason: "empty draft" };
+      if (!(await restoreProject(parsed.project))) {
+        return { ok: false, reason: "could not restore the draft" };
+      }
+      // Marked immediately (not via the autosave debounce) so a close
+      // within the debounce window still reopens this draft next time.
+      await setActiveDraftId(id);
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, reason: reasonOf(error) };
+    }
+  },
+
+  deleteDraft: async (id) => {
+    // Flush first: the open project (if any) keeps its tail edit, and the
+    // record written here is the one the delete below then removes — a
+    // pending autosave can never resurrect a deleted draft.
+    flushDraftSave();
+    const { activeProject } = get();
+    try {
+      await deleteDraftRecord(id);
+    } catch {
+      // Storage failure: the list refresh below shows the truth.
+    }
+    // Deleting the open draft closes its session — nothing to return to.
+    if (activeProject?.id === id) {
+      set({
+        activeProject: null,
+        previewMedia: null,
+        buildInputs: null,
+        musicTrack: null,
+        beatMap: null,
+        screen: "home",
+        history: [],
+        future: [],
+      });
+    }
+    await get().refreshDrafts();
+  },
+
+  duplicateDraft: async (id) => {
+    try {
+      const parsed = await getDraft(id);
+      if (parsed.ok) await duplicateDraftRecord(parsed.project);
+    } catch {
+      // Storage failure: the list refresh below shows the truth.
+    }
+    await get().refreshDrafts();
+  },
 }));
+
+/**
+ * M11 autosave: every project change schedules one debounced write; the
+ * tab going away flushes it so at most the debounce window is at risk
+ * (Stage 07: closing the app mid-build never corrupts a draft — the build
+ * writes once, at the end). The listener runs in the browser only.
+ */
+useAppStore.subscribe((state, previous) => {
+  if (state.activeProject && state.activeProject !== previous.activeProject) {
+    scheduleDraftSave();
+  }
+});
+
+if (typeof document !== "undefined") {
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") flushDraftSave();
+  });
+  window.addEventListener("pagehide", () => flushDraftSave());
+}

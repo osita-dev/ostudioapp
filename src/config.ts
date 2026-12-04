@@ -365,4 +365,13 @@ export const config = {
     peaksPerSec: 25,
     waveformRowHeightPx: 24,
   },
+
+  /**
+   * Drafts (M11, Flow H / FR-28): the active project autosaves as a draft on
+   * this device. `autosaveMs` is the debounce after the last change before a
+   * write; the flush on tab-hide closes the gap when the tab goes away.
+   */
+  storage: {
+    autosaveMs: 800,
+  },
 } as const;

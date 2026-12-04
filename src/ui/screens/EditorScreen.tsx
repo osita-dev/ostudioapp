@@ -209,104 +209,117 @@ const EditorScreen = () => {
         </div>
       )}
 
-      {/* Light preview area (Stage 06): the 9:16 canvas centred on it.
-          min-h-0 lets this row shrink so the header and controls stay pinned. */}
-      <div
-        ref={previewRef}
-        className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-preview-bg [&:fullscreen]:bg-black"
-      >
-        {status === "loading" && (
-          <p
-            role="status"
-            className="absolute inset-0 flex items-center justify-center text-sm text-muted-foreground"
+      {/* Body (Stage 06:42, FR-31): phone keeps the exact stack below —
+          preview, controls, time, then the editing strip. On tablet and
+          desktop this row splits into two columns: the preview block docks
+          left (46%), the editing strip fills the right and parks along its
+          bottom — same components, same state, only the wrappers change. */}
+      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+        <div className="flex min-h-0 flex-1 flex-col md:w-[46%] md:flex-none md:border-r md:border-white/10">
+          {/* Light preview area (Stage 06): the 9:16 canvas centred on it.
+              min-h-0 lets this row shrink so the header and controls stay pinned. */}
+          <div
+            ref={previewRef}
+            className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-preview-bg [&:fullscreen]:bg-black"
           >
-            Loading preview…
-          </p>
-        )}
-        {status === "error" && (
-          <p
-            role="alert"
-            className="absolute inset-0 flex items-center justify-center px-6 text-center text-sm font-medium text-destructive"
-          >
-            {error ?? "The preview could not start."}
-          </p>
-        )}
-      </div>
+            {status === "loading" && (
+              <p
+                role="status"
+                className="absolute inset-0 flex items-center justify-center text-sm text-muted-foreground"
+              >
+                Loading preview…
+              </p>
+            )}
+            {status === "error" && (
+              <p
+                role="alert"
+                className="absolute inset-0 flex items-center justify-center px-6 text-center text-sm font-medium text-destructive"
+              >
+                {error ?? "The preview could not start."}
+              </p>
+            )}
+          </div>
 
-      {/* Controls: undo/redo left, play centred, fullscreen right (Stage 06:
-          "Undo and redo near the controls" — one shuffle is one step, M8). */}
-      <div className="grid grid-cols-3 items-center px-4 py-2">
-        <div className="flex items-center gap-1 justify-self-start">
-          <button
-            aria-label="Undo"
-            data-testid="undo"
-            disabled={history.length === 0}
-            onClick={undo}
-            className="rounded-full p-2 transition active:scale-95 disabled:opacity-30"
-          >
-            <Undo2 className="h-5 w-5" />
-          </button>
-          <button
-            aria-label="Redo"
-            data-testid="redo"
-            disabled={future.length === 0}
-            onClick={redo}
-            className="rounded-full p-2 transition active:scale-95 disabled:opacity-30"
-          >
-            <Redo2 className="h-5 w-5" />
-          </button>
+          {/* Controls: undo/redo left, play centred, fullscreen right (Stage 06:
+              "Undo and redo near the controls" — one shuffle is one step, M8). */}
+          <div className="grid grid-cols-3 items-center px-4 py-2">
+            <div className="flex items-center gap-1 justify-self-start">
+              <button
+                aria-label="Undo"
+                data-testid="undo"
+                disabled={history.length === 0}
+                onClick={undo}
+                className="rounded-full p-2 transition active:scale-95 disabled:opacity-30"
+              >
+                <Undo2 className="h-5 w-5" />
+              </button>
+              <button
+                aria-label="Redo"
+                data-testid="redo"
+                disabled={future.length === 0}
+                onClick={redo}
+                className="rounded-full p-2 transition active:scale-95 disabled:opacity-30"
+              >
+                <Redo2 className="h-5 w-5" />
+              </button>
+            </div>
+            <button
+              aria-label={playing ? "Pause" : "Play"}
+              disabled={!canPlay}
+              onClick={() => void toggle()}
+              className="justify-self-center rounded-full p-3 transition active:scale-95 disabled:opacity-40"
+            >
+              {playing ? <Pause className="h-9 w-9" /> : <Play className="h-9 w-9" />}
+            </button>
+            <button
+              aria-label="Fullscreen"
+              onClick={toggleFullscreen}
+              className="justify-self-end rounded-full p-2 transition active:scale-95"
+            >
+              <Maximize className="h-6 w-6" />
+            </button>
+          </div>
+
+          <div className="flex justify-between px-5 pb-2 text-sm tabular-nums text-editor-foreground/80">
+            <span data-testid="preview-time">{formatTime(time)}</span>
+            <span>{formatTime(duration)}</span>
+          </div>
         </div>
-        <button
-          aria-label={playing ? "Pause" : "Play"}
-          disabled={!canPlay}
-          onClick={() => void toggle()}
-          className="justify-self-center rounded-full p-3 transition active:scale-95 disabled:opacity-40"
-        >
-          {playing ? <Pause className="h-9 w-9" /> : <Play className="h-9 w-9" />}
-        </button>
-        <button
-          aria-label="Fullscreen"
-          onClick={toggleFullscreen}
-          className="justify-self-end rounded-full p-2 transition active:scale-95"
-        >
-          <Maximize className="h-6 w-6" />
-        </button>
-      </div>
 
-      <div className="flex justify-between px-5 pb-2 text-sm tabular-nums text-editor-foreground/80">
-        <span data-testid="preview-time">{formatTime(time)}</span>
-        <span>{formatTime(duration)}</span>
-      </div>
+        <div className="flex flex-col md:min-h-0 md:flex-1 md:justify-end">
+          {/* Timeline (M9, Stage 06): slot thumbnails, the centre playhead, the
+              ruler, per-slot locks, trim handles on the selection and the red +
+              that adds media. The music waveform row joins it with M10. md+:
+              `justify-end` parks the strip along the bottom of the right
+              column — "the timeline along the bottom with more room". */}
+          <Timeline selected={selected} onSelect={selectSlot} info={info} />
 
-      {/* Timeline (M9, Stage 06): slot thumbnails, the centre playhead, the
-          ruler, per-slot locks, trim handles on the selection and the red +
-          that adds media. The music waveform row joins it with M10. */}
-      <Timeline selected={selected} onSelect={selectSlot} info={info} />
+          {/* The slot panel (Stage 06 screen 5) sits between the timeline and
+              the tool row — non-modal, so the strip stays usable for trim and
+              reorder while it is open (the reference keeps both visible). */}
+          {selected !== null && (
+            <SlotPanel index={selected} info={info} onClose={() => setSelected(null)} />
+          )}
 
-      {/* The slot panel (Stage 06 screen 5) sits between the timeline and
-          the tool row — non-modal, so the strip stays usable for trim and
-          reorder while it is open (the reference keeps both visible). */}
-      {selected !== null && (
-        <SlotPanel index={selected} info={info} onClose={() => setSelected(null)} />
-      )}
-
-      {/* Tool row (Stage 06): Music is live (M5); Style and Shuffle joined
-          in M8; the rest arrive with M9. */}
-      <div
-        data-testid="tool-row"
-        className="grid grid-cols-8 gap-1 px-2 pb-1"
-      >
-        {TOOLS.map(({ id, label, icon: Icon }) => (
-          <button
-            key={id}
-            data-testid={`tool-${id}`}
-            onClick={() => openTool(id, label)}
-            className="flex flex-col items-center gap-1 rounded-lg py-2 transition active:scale-95 active:bg-white/10"
+          {/* Tool row (Stage 06): Music is live (M5); Style and Shuffle joined
+              in M8; the rest arrive with M9. */}
+          <div
+            data-testid="tool-row"
+            className="grid grid-cols-8 gap-1 px-2 pb-1"
           >
-            <Icon className="h-5 w-5" aria-hidden />
-            <span className="text-[10px] leading-none text-editor-foreground/80">{label}</span>
-          </button>
-        ))}
+            {TOOLS.map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                data-testid={`tool-${id}`}
+                onClick={() => openTool(id, label)}
+                className="flex flex-col items-center gap-1 rounded-lg py-2 transition active:scale-95 active:bg-white/10"
+              >
+                <Icon className="h-5 w-5" aria-hidden />
+                <span className="text-[10px] leading-none text-editor-foreground/80">{label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
 
       <div className="pb-[max(0.5rem,env(safe-area-inset-bottom))]" />

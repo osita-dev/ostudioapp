@@ -14,9 +14,16 @@ const App = () => {
   const screen = useAppStore((s) => s.screen);
   const importResult = useAppStore((s) => s.importResult);
   const clearImportResult = useAppStore((s) => s.clearImportResult);
+  const init = useAppStore((s) => s.init);
   const { toast } = useToast();
   const [splashing, setSplashing] = useState(true);
   const splashDone = useCallback(() => setSplashing(false), []);
+
+  // M11 Flow H step 1: boot reopens the last active draft (once; the
+  // store guards against StrictMode's double effect).
+  useEffect(() => {
+    void init();
+  }, [init]);
 
   // Import feedback follows the user wherever the batch lands them — since
   // M2 that is the editor, so the toast lives here rather than on Home.

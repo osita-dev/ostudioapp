@@ -5,11 +5,12 @@
  * CREATE NEW card near the bottom holds the round entry buttons. A circle
  * opens the stage overlay (NEW → Recent picker) with that tab preselected.
  */
-import { useRef, type ChangeEvent, type ReactNode } from "react";
+import { useEffect, useRef, type ChangeEvent, type ReactNode } from "react";
 import { Clapperboard, Image, Settings } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useAppStore } from "@/store/appStore";
 import StageOverlay from "@/ui/screens/StageOverlay";
+import DraftsList from "@/ui/components/DraftsList";
 import type { PickerTab } from "@/media/metadata";
 
 type CreateTab = Exclude<PickerTab, "all">;
@@ -20,7 +21,14 @@ const HomeScreen = () => {
   const setScreen = useAppStore((s) => s.setScreen);
   const chooseFiles = useAppStore((s) => s.chooseFiles);
   const setPickerTab = useAppStore((s) => s.setPickerTab);
+  const refreshDrafts = useAppStore((s) => s.refreshDrafts);
   const { toast } = useToast();
+
+  // M11: the card list always shows what storage holds (Flow H step 2),
+  // including right after a menu action elsewhere in the app.
+  useEffect(() => {
+    void refreshDrafts();
+  }, [refreshDrafts]);
 
   // The circle picks which picker tab the Recent view opens on (the dialog
   // itself always offers photos and videos, so the tabs can widen the view).
@@ -65,10 +73,9 @@ const HomeScreen = () => {
         </button>
       </header>
 
-      <main className="flex flex-1 flex-col px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
-        {/* Open space: the drafts list (thumbnail, date, length, menu) lands with M11. */}
-        <div aria-hidden="true" className="flex-1" />
-
+      {/* Brief (Stage 06 screen 1): the New button first, the drafts list
+          below it; on tablet/desktop the whole column centers (M11). */}
+      <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
         <p className="mb-4 px-5 text-sm font-bold uppercase tracking-wider text-foreground/75">
           Create new
         </p>
@@ -81,6 +88,10 @@ const HomeScreen = () => {
               <Image className="h-10 w-10" strokeWidth={2} />
             ))}
           </div>
+        </div>
+
+        <div className="mt-6 min-h-0 flex-1">
+          <DraftsList />
         </div>
       </main>
 
