@@ -12,6 +12,18 @@ All notable changes to O Studio, newest first. Format follows Keep a Changelog l
   (`Clip N, name, X.X seconds[, locked]`). A tapped slot gets the mint selection ring and
   trim handles on both edges (reference 023633/023646).
   (`src/ui/components/Timeline.tsx`, `config.timeline`.)
+- Playhead indicator that actually moves (Stage 06's "a playhead in the
+  middle", updated for motion): the line sits at the current moment inside the
+  strip — `time × pxPerSecond` — so it travels along the ruler while the
+  preview plays (player snapshots tick at 10 Hz; the line glides on a 100 ms
+  linear follow) and the strip scrolls only to keep it on screen. Grabbing it
+  (16 px hit zone, grab cursor, `touch-none`) slides it back and forth to
+  scrub by hand: `PreviewPlayer.seek()` + `playerStore.seek()` render the
+  frame at the moment, a paused preview stays where you parked it, playback
+  continues from the dragged spot, and seeking never spends an undo step —
+  it is a view position, not an edit. Time is taken as a delta from the grab
+  point, so the view following along can never feed back into the seek.
+  (`src/render/previewPlayer.ts`, `src/store/playerStore.ts`.)
 - Trim handles: dragging either edge moves `sourceIn`/`sourceOut` — video duration =
   span/rate, photo duration = span — clamped to `config.holds` (photo 2–5 s, video 1–8 s);
   a draft value renders live during the drag and one history entry is spent per pointerup
@@ -49,21 +61,25 @@ All notable changes to O Studio, newest first. Format follows Keep a Changelog l
   speed refit keeps trimmed footage and re-clamps the span, moveSlot whole-slot travel,
   delete/append semantics, lock toggles, preset-with-preservation, no-op moves spend no
   history entry. **175 unit, all passing.**
-- New e2e `tests/e2e/editor.spec.ts` (8): the timeline structure (4 slots, playhead,
+- New e2e `tests/e2e/editor.spec.ts` (10): the timeline structure (4 slots, playhead,
   ruler `0:00`/`0:12`, red +, aria labels); each preset dropdown change (Transition,
   Speed, Camera) is exactly one undo/redo step with the Effect row reading None;
   a trim-handle drag (+40 px = +1 s) and its undo/redo; a reorder drag
   (01,02,03,04 → 02,03,01,04) with undo/redo; delete with undo/redo plus the last-clip
   toast blocking the final delete while spending nothing; the red + adding two clips as
   one entry; Replace swapping the media in place as one entry; strip and panel lock
-  toggles each undo/redo. **24 e2e, all passing** — the M9 done-when ("every action in
+  toggles each undo/redo; the playhead travelling along the ruler while the preview
+  plays (and holding still when paused); and a hand-drag of the indicator right then
+  left scrubbing `preview-time` 0:00 → ~0:03 → 0:00 with undo still disabled (scrubbing
+  spends no history). **26 e2e, all passing** — the M9 done-when ("every action in
   Flow E works and is undoable") line.
 
 ### Notes
 
-- Verification: lint clean, **175/175 unit**, build OK, **e2e 24/24**; editor captured at
-  414×896 (`Temp/opencode/shots/16-timeline.png`, `16-slot-panel.png`,
-  `16-slot-dropdown.png`).
+- Verification: lint clean, **175/175 unit**, build OK, **e2e 26/26**; editor captured at
+  414×896 (`Temp/opencode/shots/16-timeline.png` — the indicator at 0:00,
+  `16-timeline-scrub.png` — dragged to 0:03 with the preview on the matching frame,
+  `16-slot-panel.png`, `16-slot-dropdown.png`).
 - Flagged M9 calls: the Effect dropdown offers None only until M12 ships effects
   (`allowed.effects = []`); the music waveform row arrives with M10; the Canvas / Speed /
   Sound / Text / Effects drawers keep toasting until their milestones; deleting the last
