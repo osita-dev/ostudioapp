@@ -81,17 +81,19 @@ const SlotPanel = ({ index, info, onClose }: SlotPanelProps) => {
 
   const row = (field: "effect" | "transitionOut" | "speed" | "camera", label: string, options: Option[]) => {
     const active = options.find((option) => option.id === current(field)) ?? NONE;
+    // Testids read like the row's visible label ("Transition"), not the Slot field name.
+    const slug = field === "transitionOut" ? "transition" : field;
     return (
       <DropdownMenu key={field}>
         <DropdownMenuTrigger asChild>
           <button
-            data-testid={`slot-${field}`}
+            data-testid={`slot-${slug}`}
             disabled={!mediaReady && field === "speed"} // the refit needs the source's length
             className="flex w-full items-center justify-between gap-2 rounded-xl border border-white/15 bg-white/5 px-3 py-2.5 text-left transition active:scale-[0.99] disabled:opacity-50"
           >
             <span className="text-xs text-white/60">{label}</span>
             <span className="flex items-center gap-1 text-sm font-medium">
-              <span data-testid={`slot-${field}-value`}>{active.label}</span>
+              <span data-testid={`slot-${slug}-value`}>{active.label}</span>
               <ChevronDown className="h-4 w-4 text-white/50" />
             </span>
           </button>
@@ -103,7 +105,7 @@ const SlotPanel = ({ index, info, onClose }: SlotPanelProps) => {
           {options.map((option) => (
             <DropdownMenuItem
               key={option.id ?? "none"}
-              data-testid={`slot-${field}-${option.id ?? "none"}`}
+              data-testid={`slot-${slug}-${option.id ?? "none"}`}
               className="data-[highlighted]:bg-white/10"
               onSelect={() => {
                 setSlotPreset(index, field, option.ref, {

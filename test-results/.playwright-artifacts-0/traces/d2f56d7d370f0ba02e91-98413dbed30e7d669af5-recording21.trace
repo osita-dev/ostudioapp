@@ -1,0 +1,1 @@
+{"version":10,"type":"context-options","origin":"library","browserName":"","playwrightVersion":"1.65.1","options":{},"platform":"win32","wallTime":1796357803912,"monotonicTime":64615.125,"sdkLanguage":"javascript","title":"editor.spec.ts:234 › replacing a clip keeps its place and is one undo step"}

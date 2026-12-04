@@ -1,0 +1,1 @@
+{"version":10,"type":"context-options","origin":"library","browserName":"","playwrightVersion":"1.65.1","options":{},"platform":"win32","wallTime":1796357746959,"monotonicTime":7661.89,"sdkLanguage":"javascript","title":"analysis.spec.ts:66 › every imported video gets a cached MediaAnalysis with a best-first window list"}

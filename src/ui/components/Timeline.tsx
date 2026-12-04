@@ -247,9 +247,9 @@ const Timeline = ({ selected, onSelect, info }: TimelineProps) => {
 
   // ---- add media (FR-26, the red round +) -----------------------------
 
-  const onFiles = async (files: FileList | null) => {
-    if (!files || files.length === 0) return;
-    const result = await addMedia(Array.from(files));
+  const onFiles = async (files: File[]) => {
+    if (files.length === 0) return;
+    const result = await addMedia(files);
     if (result.added > 0) {
       toast({ title: `Added ${result.added} clip${result.added === 1 ? "" : "s"}.` });
     }
@@ -273,7 +273,8 @@ const Timeline = ({ selected, onSelect, info }: TimelineProps) => {
         hidden
         data-testid="add-media-input"
         onChange={(event) => {
-          const files = event.target.files;
+          // Copy first: clearing value="" empties the live FileList.
+          const files = Array.from(event.target.files ?? []);
           event.target.value = ""; // the same file may be added again later
           void onFiles(files);
         }}
@@ -421,7 +422,10 @@ const Timeline = ({ selected, onSelect, info }: TimelineProps) => {
 
           {/* Stage 06: "a playhead in the middle" — fixed to the centre of
               the scroller while the strip moves beneath it. */}
-          <div className="pointer-events-none absolute inset-y-1 left-1/2 z-30 w-0.5 -translate-x-1/2 rounded bg-white shadow-[0_0_4px_rgba(0,0,0,0.6)]" />
+          <div
+            data-testid="playhead"
+            className="pointer-events-none absolute inset-y-1 left-1/2 z-30 w-0.5 -translate-x-1/2 rounded bg-white shadow-[0_0_4px_rgba(0,0,0,0.6)]"
+          />
         </div>
       </div>
     </div>

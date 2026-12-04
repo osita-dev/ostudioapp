@@ -1,0 +1,274 @@
+/**
+ * M9 (Stage 05 Flow E, Stage 13 done-when): "every action in Flow E works and
+ * is undoable." Tap a slot to open its panel and change Transition, Speed
+ * and Camera from the dropdowns (the Effect row exists but only offers None
+ * until M12 ships the presets), drag the trim handles, reorder by drag,
+ * delete, add media with the red +, replace a clip and toggle locks — each
+ * action spending exactly one undo step (FR-25/FR-26, Stage 09 step 7).
+ *
+ * Photos only: no analysis wait, the editor is up in seconds. The pure trim
+ * and reflow math that these gestures run on is unit-proven in
+ * tests/slotEdit.test.ts (Stage 15).
+ */
+import { basename } from "node:path";
+import { expect, test, type Page } from "@playwright/test";
+import { confirmLength, fixtureFiles } from "./fixtures";
+
+const photos = fixtureFiles().all.filter((file) => file.endsWith(".png"));
+const batch = photos.slice(0, 4); // photo-01..04 go into the build
+const extra = photos.slice(4, 6); // photo-05..06 for the add test
+const swap = photos[6] as string; // photo-07 for the replace test
+
+const name = (file: string) => basename(file);
+
+/** Photos only: no analysis wait, the editor is up in seconds. */
+async function openEditor(page: Page): Promise<void> {
+  await page.goto("/");
+  await page.locator('input[type="file"]').setInputFiles(batch);
+  await expect(page.getByText("4 selected")).toBeVisible();
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await confirmLength(page); // M6: Build on the length sheet continues the batch
+  await expect(page.getByText("4 items imported", { exact: true })).toBeVisible({
+    timeout: 60_000,
+  });
+  await expect(page.getByTestId("tool-row")).toBeVisible();
+}
+
+/** The filmstrip's slots, in timeline order. */
+const slots = (page: Page) => page.locator('[data-testid^="timeline-slot-"]');
+
+test("the timeline shows every clip, a centre playhead, a ruler and the red +", async ({ page }) => {
+  await openEditor(page);
+  await expect(page.getByTestId("timeline")).toBeVisible();
+  await expect(slots(page)).toHaveCount(4); // keepOrder build: capture order, 3 s each
+  await expect(page.getByTestId("playhead")).toBeVisible();
+  await expect(page.getByTestId("timeline-add")).toBeVisible();
+
+  // Each slot names its file and its seconds (FR-26's visible surface).
+  await expect(page.getByTestId("timeline-slot-0")).toHaveAttribute(
+    "aria-label",
+    /photo-01\.png/,
+  );
+  await expect(page.getByTestId("timeline-slot-3")).toHaveAttribute(
+    "aria-label",
+    /photo-04\.png, 3\.0 seconds/,
+  );
+
+  // The ruler under the strip labels its seconds (reference 023140).
+  await expect(page.getByTestId("timeline").getByText("0:00")).toBeVisible();
+  await expect(page.getByTestId("timeline").getByText("0:12")).toBeVisible();
+});
+
+test("Flow E: each preset dropdown change is one undo step", async ({ page }) => {
+  await openEditor(page);
+  await page.getByTestId("timeline-slot-1").click();
+  await expect(page.getByTestId("slot-panel")).toBeVisible();
+
+  // The Effect row exists (Stage 06) but only registered ids may appear in
+  // its menu, and effects arrive with M12 — so it says None.
+  await expect(page.getByTestId("slot-effect")).toBeVisible();
+  await expect(page.getByTestId("slot-effect-value")).toHaveText("None");
+
+  // Transition: change → the row shows it → undo restores → redo re-applies.
+  const transition = page.getByTestId("slot-transition-value");
+  const beforeTransition = (await transition.textContent()) ?? "";
+  const transitionPick = beforeTransition === "Fade" ? "cut" : "fade";
+  const afterTransition = transitionPick === "cut" ? "Cut" : "Fade";
+  await page.getByTestId("slot-transition").click();
+  await page.getByTestId(`slot-transition-${transitionPick}`).click();
+  await expect(transition).toHaveText(afterTransition);
+  await page.getByTestId("undo").click();
+  await expect(transition).toHaveText(beforeTransition);
+  await page.getByTestId("redo").click();
+  await expect(transition).toHaveText(afterTransition);
+
+  // Speed: same story (the row unlocks once the source's length is known).
+  const speed = page.getByTestId("slot-speed-value");
+  const beforeSpeed = (await speed.textContent()) ?? "";
+  const speedPick = beforeSpeed === "Fast" ? "normal" : "fast";
+  const afterSpeed = speedPick === "fast" ? "Fast" : "Normal";
+  await page.getByTestId("slot-speed").click();
+  await page.getByTestId(`slot-speed-${speedPick}`).click();
+  await expect(speed).toHaveText(afterSpeed);
+  await page.getByTestId("undo").click();
+  await expect(speed).toHaveText(beforeSpeed);
+  await page.getByTestId("redo").click();
+  await expect(speed).toHaveText(afterSpeed);
+
+  // Camera: the photo's own movement in the look.
+  const camera = page.getByTestId("slot-camera-value");
+  const beforeCamera = (await camera.textContent()) ?? "";
+  const cameraPick = beforeCamera === "Push in" ? "none" : "push-in";
+  const afterCamera = cameraPick === "none" ? "None" : "Push in";
+  await page.getByTestId("slot-camera").click();
+  await page.getByTestId(`slot-camera-${cameraPick}`).click();
+  await expect(camera).toHaveText(afterCamera);
+  await page.getByTestId("undo").click();
+  await expect(camera).toHaveText(beforeCamera);
+  await page.getByTestId("redo").click();
+  await expect(camera).toHaveText(afterCamera);
+});
+
+test("dragging a trim handle is one undo step", async ({ page }) => {
+  await openEditor(page);
+  await page.getByTestId("timeline-slot-1").click();
+  const slot = page.getByTestId("timeline-slot-1");
+  const handle = page.getByTestId("trim-handle-right");
+  await expect(handle).toBeVisible(); // handles ride on the selected slot
+
+  const before = Number(await slot.getAttribute("data-duration"));
+  const box = (await handle.boundingBox()) as { x: number; y: number; width: number; height: number };
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  await page.mouse.move(cx, cy);
+  await page.mouse.down();
+  // 40 px at 40 px/s = one wall-clock second longer (config.timeline).
+  await page.mouse.move(cx + 40, cy, { steps: 5 });
+  await page.mouse.up();
+
+  const expected = Math.min(before + 1, 5); // clamped to config.holds.photo.max
+  await expect(slot).toHaveAttribute("data-duration", String(expected));
+  await page.getByTestId("undo").click();
+  await expect(slot).toHaveAttribute("data-duration", String(before));
+  await page.getByTestId("redo").click();
+  await expect(slot).toHaveAttribute("data-duration", String(expected));
+});
+
+test("dragging a clip to a new position reorders and is one undo step", async ({ page }) => {
+  await openEditor(page);
+  const first = name(batch[0] as string);
+  const second = name(batch[1] as string);
+  await expect(page.getByTestId("timeline-slot-0")).toHaveAttribute(
+    "aria-label",
+    new RegExp(first.replace(".", "\\.")),
+  );
+
+  // Pointer drag past dragThresholdPx: slot 0 lands on slot 2.
+  const src = page.getByTestId("timeline-slot-0");
+  const dst = page.getByTestId("timeline-slot-2");
+  await src.hover();
+  await page.mouse.down();
+  await dst.hover();
+  await page.mouse.up();
+
+  const esc = (value: string) => value.replace(".", "\\.");
+  // moveSlot(0, 2) on [01, 02, 03, 04] gives [02, 03, 01, 04].
+  await expect(page.getByTestId("timeline-slot-0")).toHaveAttribute(
+    "aria-label",
+    new RegExp(esc(second)),
+  );
+  await expect(page.getByTestId("timeline-slot-1")).toHaveAttribute(
+    "aria-label",
+    new RegExp(esc(name(batch[2] as string))),
+  );
+  await expect(page.getByTestId("timeline-slot-2")).toHaveAttribute(
+    "aria-label",
+    new RegExp(esc(first)),
+  );
+  await page.getByTestId("undo").click();
+  await expect(page.getByTestId("timeline-slot-0")).toHaveAttribute(
+    "aria-label",
+    new RegExp(esc(first)),
+  );
+  await page.getByTestId("redo").click();
+  await expect(page.getByTestId("timeline-slot-0")).toHaveAttribute(
+    "aria-label",
+    new RegExp(esc(second)),
+  );
+});
+
+test("deleting a clip is one undo step and the last clip cannot go", async ({ page }) => {
+  await openEditor(page);
+  await expect(slots(page)).toHaveCount(4);
+
+  await page.getByTestId("timeline-slot-1").click();
+  await expect(page.getByTestId("slot-panel")).toBeVisible();
+  await page.getByTestId("slot-delete").click();
+  await expect(slots(page)).toHaveCount(3);
+  await page.getByTestId("undo").click();
+  await expect(slots(page)).toHaveCount(4);
+  await page.getByTestId("redo").click();
+  await expect(slots(page)).toHaveCount(3);
+  await page.getByTestId("undo").click();
+  await expect(slots(page)).toHaveCount(4);
+
+  // Down to one clip: delete keeps working (the panel closes each time).
+  for (let i = 0; i < 3; i += 1) {
+    await page.getByTestId("timeline-slot-0").click();
+    await page.getByTestId("slot-delete").click();
+  }
+  await expect(slots(page)).toHaveCount(1);
+
+  // The renderer keeps at least one clip (flagged call): the last one says
+  // so instead of going, and the attempt spends no history entry. (The toast
+  // copy also sits in its aria-live announcer — exact match keeps to one.)
+  await page.getByTestId("timeline-slot-0").click();
+  await page.getByTestId("slot-delete").click();
+  await expect(slots(page)).toHaveCount(1);
+  await expect(page.getByText("This is the last clip.", { exact: true })).toBeVisible();
+  await page.getByTestId("undo").click();
+  await expect(slots(page)).toHaveCount(2); // undoes the third delete, not a no-op
+});
+
+test("the red + adds clips at the end and the whole add is one undo step", async ({ page }) => {
+  await openEditor(page);
+  await expect(slots(page)).toHaveCount(4);
+
+  await page.getByTestId("add-media-input").setInputFiles(extra);
+  await expect(slots(page)).toHaveCount(6);
+  await expect(page.getByTestId("timeline-slot-4")).toHaveAttribute(
+    "aria-label",
+    new RegExp(name(extra[0] as string).replace(".", "\\.")),
+  );
+  await expect(page.getByTestId("timeline-slot-5")).toHaveAttribute(
+    "aria-label",
+    new RegExp(name(extra[1] as string).replace(".", "\\.")),
+  );
+
+  await page.getByTestId("undo").click();
+  await expect(slots(page)).toHaveCount(4);
+  await page.getByTestId("redo").click();
+  await expect(slots(page)).toHaveCount(6);
+});
+
+test("replacing a clip keeps its place and is one undo step", async ({ page }) => {
+  await openEditor(page);
+  const original = name(batch[0] as string);
+  const incoming = name(swap);
+  const esc = (value: string) => value.replace(".", "\\.");
+  const slot = page.getByTestId("timeline-slot-0");
+  await expect(slot).toHaveAttribute("aria-label", new RegExp(esc(original)));
+
+  await page.getByTestId("timeline-slot-0").click();
+  await page.getByTestId("slot-replace-input").setInputFiles(swap);
+  await expect(slot).toHaveAttribute("aria-label", new RegExp(esc(incoming)));
+  await expect(slots(page)).toHaveCount(4); // same position, same count
+
+  await page.getByTestId("undo").click();
+  await expect(slot).toHaveAttribute("aria-label", new RegExp(esc(original)));
+  await page.getByTestId("redo").click();
+  await expect(slot).toHaveAttribute("aria-label", new RegExp(esc(incoming)));
+});
+
+test("locking from the strip and from the panel is one undo step each", async ({ page }) => {
+  await openEditor(page);
+
+  // Flow D's per-slot lock icon, right on the filmstrip.
+  const stripLock = page.getByTestId("slot-lock-1");
+  await expect(stripLock).toHaveAttribute("aria-pressed", "false");
+  await stripLock.click();
+  await expect(stripLock).toHaveAttribute("aria-pressed", "true");
+  await page.getByTestId("undo").click();
+  await expect(stripLock).toHaveAttribute("aria-pressed", "false");
+  await page.getByTestId("redo").click();
+  await expect(stripLock).toHaveAttribute("aria-pressed", "true");
+
+  // The slot panel's Lock does the same for the selected clip.
+  await page.getByTestId("timeline-slot-0").click();
+  const panelLock = page.getByTestId("slot-lock");
+  await expect(panelLock).toHaveAttribute("aria-pressed", "false");
+  await panelLock.click();
+  await expect(panelLock).toHaveAttribute("aria-pressed", "true");
+  await page.getByTestId("undo").click();
+  await expect(panelLock).toHaveAttribute("aria-pressed", "false");
+});
