@@ -61,7 +61,6 @@ const Timeline = ({ selected, onSelect, info }: TimelineProps) => {
   const { toast } = useToast();
   const project = useAppStore((s) => s.activeProject);
   const time = usePlayerStore((s) => s.time);
-  const status = usePlayerStore((s) => s.status);
   const addMedia = useAppStore((s) => s.addMedia);
   const moveSlot = useAppStore((s) => s.moveSlot);
   const trimSlot = useAppStore((s) => s.trimSlot);
@@ -91,14 +90,22 @@ const Timeline = ({ selected, onSelect, info }: TimelineProps) => {
     draft && draft.index === index ? draft.values.duration : slot.duration;
   const total = slots.reduce((sum, slot, index) => sum + durationOf(slot, index), 0);
 
-  // Stage 06: the playhead sits in the middle — while playing, the strip
-  // scrolls so the current moment stays under it. While paused the user
-  // scrolls freely (trim drags never fight an autoscroll).
+  // Stage 06: the playhead sits at the current moment INSIDE the strip
+  // (time × pxPerSecond), so it travels along the ruler while the preview
+  // plays — the player's snapshots tick ten times a second. The view only
+  // follows to keep the line on screen: the strip scrolls once the line
+  // nears the right edge and returns to 0:00 when the project rebuilds.
+  // While paused the effect is idle (time is frozen), so the user scrolls
+  // freely — and a trim drag never fights an autoscroll either, because
+  // dragging changes neither time nor px.
   useEffect(() => {
     const element = scrollRef.current;
-    if (!element || status !== "playing") return;
-    element.scrollLeft = time * px - element.clientWidth / 2;
-  }, [time, status, px]);
+    if (!element) return;
+    const x = time * px;
+    const keep = element.clientWidth - 32; // hold the line inside the right edge
+    const max = element.scrollWidth - element.clientWidth;
+    element.scrollLeft = Math.max(0, Math.min(x - keep, max));
+  }, [time, px]);
 
   const ruler: number[] = [];
   for (let t = 0; t <= total + 1e-9; t += config.timeline.rulerStepSec) ruler.push(t);
@@ -293,7 +300,16 @@ const Timeline = ({ selected, onSelect, info }: TimelineProps) => {
 
         <div className="relative min-w-0 flex-1">
           <div ref={scrollRef} className="overflow-x-auto overflow-y-hidden">
-            <div className="relative w-max">
+            <div className="relative w-max pr-6">
+              {/* Stage 06: the playhead — a line at the current moment that
+                  moves along the ruler while the preview plays. It lives in
+                  the strip's own coordinates, so it stays glued to the right
+                  position through free scrolling and rebuilds alike. */}
+              <div
+                data-testid="playhead"
+                className="pointer-events-none absolute inset-y-0 z-30 w-0.5 -translate-x-1/2 rounded bg-white shadow-[0_0_4px_rgba(0,0,0,0.6)] transition-[left] duration-100 ease-linear"
+                style={{ left: time * px }}
+              />
               {/* The filmstrip: contiguous slot thumbnails (reference 022821). */}
               <div className="flex h-14 bg-black/30">
                 {slots.map((slot, index) => {
@@ -419,13 +435,6 @@ const Timeline = ({ selected, onSelect, info }: TimelineProps) => {
               </div>
             </div>
           </div>
-
-          {/* Stage 06: "a playhead in the middle" — fixed to the centre of
-              the scroller while the strip moves beneath it. */}
-          <div
-            data-testid="playhead"
-            className="pointer-events-none absolute inset-y-1 left-1/2 z-30 w-0.5 -translate-x-1/2 rounded bg-white shadow-[0_0_4px_rgba(0,0,0,0.6)]"
-          />
         </div>
       </div>
     </div>

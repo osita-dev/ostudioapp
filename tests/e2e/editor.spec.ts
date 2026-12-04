@@ -272,3 +272,24 @@ test("locking from the strip and from the panel is one undo step each", async ({
   await page.getByTestId("undo").click();
   await expect(panelLock).toHaveAttribute("aria-pressed", "false");
 });
+
+test("the playhead moves along the ruler while the preview plays", async ({ page }) => {
+  await openEditor(page);
+  const playhead = page.getByTestId("playhead");
+  const before = ((await playhead.boundingBox())?.x) ?? 0;
+
+  await page.getByRole("button", { name: "Play" }).click();
+  await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
+
+  // At 40 px/s the line walks right along the ruler within a moment.
+  await expect
+    .poll(async () => ((await playhead.boundingBox())?.x) ?? 0, { timeout: 15_000 })
+    .toBeGreaterThan(before + 16);
+
+  // Pause parks it exactly where the preview stopped (read the position).
+  await page.getByRole("button", { name: "Pause" }).click();
+  await page.waitForTimeout(300); // let the 100 ms glide settle
+  const held = ((await playhead.boundingBox())?.x) ?? 0;
+  await page.waitForTimeout(500);
+  expect(((await playhead.boundingBox())?.x) ?? 0).toBe(held);
+});
