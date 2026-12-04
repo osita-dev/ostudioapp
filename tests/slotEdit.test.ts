@@ -258,3 +258,31 @@ describe("trimFor / makeAddedSlot (add and replace media)", () => {
     expect(makeAddedSlot({ ...wide, width: 1080, height: 1920, kind: "photo", duration: 0 }, null).fill).toBe("none");
   });
 });
+
+describe("withPreset: a transition carries its sound effect (M10, FR-23)", () => {
+  const sfxMap = { fade: "whoosh.wav", cut: "hit.wav" };
+
+  it("re-derives the slot's sfx from the style map when the transition changes", () => {
+    const slots = [makeSlot({ sfx: "hit.wav" })];
+    const swapped = withPreset(slots, 0, "transitionOut", { id: "fade" }, VIDEO10, sfxMap);
+    expect(swapped[0]?.transitionOut).toEqual({ id: "fade" });
+    expect(swapped[0]?.sfx).toBe("whoosh.wav");
+
+    const cleared = withPreset(swapped, 0, "transitionOut", null, VIDEO10, sfxMap);
+    expect(cleared[0]?.transitionOut).toBeNull();
+    expect(cleared[0]?.sfx).toBeNull();
+  });
+
+  it("clears a stale effect when no map is supplied (never points at a dead file)", () => {
+    const slots = [makeSlot({ sfx: "hit.wav" })];
+    const noMap = withPreset(slots, 0, "transitionOut", { id: "fade" }, VIDEO10);
+    expect(noMap[0]?.transitionOut).toEqual({ id: "fade" });
+    expect(noMap[0]?.sfx).toBeNull();
+  });
+
+  it("leaves the sfx alone when another preset field changes", () => {
+    const slots = [makeSlot({ sfx: "hit.wav" })];
+    const recameraed = withPreset(slots, 0, "camera", { id: "push-in" }, VIDEO10, sfxMap);
+    expect(recameraed[0]?.sfx).toBe("hit.wav");
+  });
+});

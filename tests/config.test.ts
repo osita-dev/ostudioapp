@@ -123,6 +123,26 @@ describe("config: values from the brief", () => {
     expect(config.ducking.releaseMs).toBe(500);
   });
 
+  it("sound: 0.5 balance on attach, sfx at 0.8, 25 peaks/sec, 24 px row (M10, Stage 07/08)", () => {
+    expect(config.sound).toEqual({
+      balanceWithMusic: 0.5,
+      defaults: { ducking: false, balance: 0, muteOriginal: false },
+      sfxGain: 0.8,
+      peaksPerSec: 25,
+      waveformRowHeightPx: 24,
+    });
+    // The drawer's auto-ducking switch starts off; a fresh project is
+    // original-sound-only until a track attaches (flagged owner calls).
+    expect(config.sound.defaults.ducking).toBe(false);
+    expect(config.sound.defaults.balance).toBe(0);
+    expect(config.sound.defaults.muteOriginal).toBe(false);
+    // The waveform rides the same bucket grid the beat curve uses (Stage 08).
+    expect(config.sound.peaksPerSec).toBe(config.beats.curvePointsPerSec);
+    expect(config.sound.sfxGain).toBeGreaterThan(0);
+    expect(config.sound.sfxGain).toBeLessThanOrEqual(1);
+    expect(config.sound.waveformRowHeightPx).toBeGreaterThan(0);
+  });
+
   it("memory budgets: 3 preview video elements, one clip at a time in export (Stage 10)", () => {
     expect(config.video.previewPoolSize).toBe(3);
     expect(config.video.exportConcurrentClips).toBe(1);

@@ -33,6 +33,10 @@ export interface BalanceGains {
  */
 export function balanceGains(mix: MixSettings): BalanceGains {
   const b = Math.min(1, Math.max(0, mix.balance));
+  // Endpoints exact (Stage 08: "0 = original only, 1 = music only" — a
+  // cos(π/2) of 6e-17 would still count as audible to `> 0` checks).
+  if (b <= 0) return { original: mix.muteOriginal ? 0 : 1, music: 0 };
+  if (b >= 1) return { original: 0, music: 1 };
   return {
     original: mix.muteOriginal ? 0 : Math.cos((b * Math.PI) / 2),
     music: Math.sin((b * Math.PI) / 2),

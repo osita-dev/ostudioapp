@@ -281,7 +281,9 @@ describe("the second style: cinematic (M8, Stage 07)", () => {
     expect(style.allowed.speed.map((ref) => ref.id)).not.toContain("fast");
     expect(style.allowed.effects).toEqual([]);
     expect(style.look).toEqual([]);
-    expect(style.allowed.sfx).toEqual({});
+    // M10 FR-23: cinematic ships the brief's "soft risers and impacts"
+    // (Stage 07), pointing at audio/synth.ts's files.
+    expect(style.allowed.sfx).toEqual({ cut: "impact.wav", fade: "riser.wav" });
   });
 
   it("without music, cuts snap to the style's 70 BPM grid", () => {
