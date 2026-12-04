@@ -2,8 +2,12 @@
  * Editor (M2 slice, Stage 06 screen 5): top bar, the 9:16 preview canvas,
  * the playback controls and the tool row. Music's drawer arrived with M5
  * (Flow G), Style and Shuffle with M8 (Flow F/D) and the undo/redo pair near
- * the controls (Stage 06) — the other tools toast until their drawers arrive
- * with M9, which also brings the timeline, trim handles and slot panels.
+ * the controls (Stage 06). M9 adds the editing surfaces: the timeline under
+ * the preview (thumbnails, centre playhead, ruler, per-slot locks, the red +
+ * that adds media and trim handles on the selected slot) and the slot panel
+ * with its preset dropdowns — Flow E, every action undoable. The Sound,
+ * Text, Canvas, Effects and Speed drawers keep toasting until their own
+ * milestones (M10/M12), and the timeline's music waveform row is M10.
  * Export arrived with M3. The canvas is created by the player and appended
  * here (StrictMode-safe: the effect attaches and detaches cleanly), and all
  * playback state comes from playerStore (Stage 10: UI → store → player).
@@ -33,7 +37,10 @@ import { usePlayerStore } from "@/store/playerStore";
 import ExportSheet from "@/ui/components/ExportSheet";
 import MusicDrawer from "@/ui/components/MusicDrawer";
 import ShuffleDrawer from "@/ui/components/ShuffleDrawer";
+import SlotPanel from "@/ui/components/SlotPanel";
 import StyleDrawer from "@/ui/components/StyleDrawer";
+import Timeline from "@/ui/components/Timeline";
+import { useMediaInfo } from "@/ui/hooks/useMediaInfo";
 
 /** Stage 06 tool row: each tool opens a bottom drawer. */
 const TOOLS = [
@@ -78,6 +85,12 @@ const EditorScreen = () => {
   const [musicOpen, setMusicOpen] = useState(false);
   const [styleOpen, setStyleOpen] = useState(false);
   const [shuffleOpen, setShuffleOpen] = useState(false);
+  // M9: the selected slot index — the panel shows it, the timeline shows
+  // its trim handles. UI-only state, so it lives here, not in the store.
+  const [selected, setSelected] = useState<number | null>(null);
+  const info = useMediaInfo();
+  const analyzing = useAppStore((s) => s.analyzing);
+  const cancelAnalysis = useAppStore((s) => s.cancelAnalysis);
 
   const previewRef = useRef<HTMLDivElement>(null);
   const playing = status === "playing";
@@ -91,6 +104,13 @@ const EditorScreen = () => {
   }, [project, previewMedia, attach, destroy]);
 
   const leave = () => setScreen("home");
+
+  // Like the drawers, the slot panel opens on a paused preview — nothing
+  // moves behind it while a trim gesture is being dragged (M9 Flow E).
+  const selectSlot = (index: number | null) => {
+    pause();
+    setSelected(index);
+  };
 
   // Music (M5) auditions the track itself; Style (M8 Flow F) and Shuffle (M8
   // Flow D) open their drawers on a paused preview. The other tools toast
@@ -150,6 +170,28 @@ const EditorScreen = () => {
           Export
         </button>
       </header>
+
+      {/* M9 add/replace media: FR-9's analysis of new clips shows progress
+          with Cancel in the editor as well (Stage 07, Flow E). */}
+      {analyzing && (
+        <div
+          data-testid="analysis-banner"
+          className="mx-3 mb-1 flex items-center gap-3 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs text-editor-foreground"
+        >
+          <span className="min-w-0 flex-1 truncate">
+            Finding best parts {Math.min(analyzing.done + 1, analyzing.total)} of{" "}
+            {analyzing.total}
+            {analyzing.current ? ` — ${analyzing.current}` : ""}
+          </span>
+          <button
+            aria-label="Cancel analysis"
+            onClick={cancelAnalysis}
+            className="rounded-full border border-white/20 px-2.5 py-1 text-[11px] transition active:scale-95"
+          >
+            Cancel
+          </button>
+        </div>
+      )}
 
       {/* Light preview area (Stage 06): the 9:16 canvas centred on it.
           min-h-0 lets this row shrink so the header and controls stay pinned. */}
@@ -219,6 +261,18 @@ const EditorScreen = () => {
         <span data-testid="preview-time">{formatTime(time)}</span>
         <span>{formatTime(duration)}</span>
       </div>
+
+      {/* Timeline (M9, Stage 06): slot thumbnails, the centre playhead, the
+          ruler, per-slot locks, trim handles on the selection and the red +
+          that adds media. The music waveform row joins it with M10. */}
+      <Timeline selected={selected} onSelect={selectSlot} info={info} />
+
+      {/* The slot panel (Stage 06 screen 5) sits between the timeline and
+          the tool row — non-modal, so the strip stays usable for trim and
+          reorder while it is open (the reference keeps both visible). */}
+      {selected !== null && (
+        <SlotPanel index={selected} info={info} onClose={() => setSelected(null)} />
+      )}
 
       {/* Tool row (Stage 06): Music is live (M5); Style and Shuffle joined
           in M8; the rest arrive with M9. */}

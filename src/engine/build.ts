@@ -36,7 +36,7 @@ const PROJECT_VERSION = 1;
 const EPS = 1e-6;
 
 /** Six decimals kill float drift so two runs deep-equal. */
-function r6(value: number): number {
+export function r6(value: number): number {
   return Math.round(value * 1e6) / 1e6;
 }
 
@@ -649,7 +649,7 @@ function headroom(p: Placement): number {
 }
 
 /** The rate a speed ref renders at (only slow/fast honour a params override). */
-function refRate(ref: PresetRef): number {
+export function refRate(ref: PresetRef): number {
   if (ref.id === "slow") return ref.params?.rate ?? config.presets.slowRate;
   if (ref.id === "fast") return ref.params?.rate ?? config.presets.fastRate;
   return 1;
@@ -666,7 +666,7 @@ function speedRefFor(rate: number): PresetRef {
  * beyond the tolerance from the canvas is filled; the blur itself renders in
  * a later milestone (the flag here is the slot's honest data).
  */
-function fillFor(item: BuildMediaInput): "none" | "blur" {
+export function fillFor(item: Pick<BuildMediaInput, "width" | "height">): "none" | "blur" {
   if (!item.width || !item.height) return "none";
   const aspect = item.width / item.height;
   const canvasAspect = config.canvas.width / config.canvas.height;

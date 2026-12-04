@@ -1,0 +1,431 @@
+/**
+ * Timeline (M9, Stage 06 screen 5): "slot thumbnails, a playhead in the
+ * middle, trim handles, a lock icon on each slot, the red round plus button
+ * at the left to add more media, and a music waveform row when music
+ * exists" — the waveform row arrives with M10 (its done-when names it).
+ * References: screenshots 023140 (playhead + ruler), 023633/023646 (the
+ * selected clip's bracket handles), 022821 (the contiguous filmstrip).
+ *
+ * Flow E lives here: a tap selects and opens the slot panel, a mouse drag
+ * past `dragThresholdPx` (or a `longPressMs` touch lift) reorders the slot,
+ * and the trim handles drag the clip's in/out points — each gesture
+ * committing exactly one store action, so one undo step per gesture
+ * (FR-9/FR-25/FR-26, Stage 09 step 7). Lock icons toggle per slot without
+ * selecting it (Flow D).
+ */
+import { useEffect, useRef, useState } from "react";
+import { Lock, LockOpen, Plus } from "lucide-react";
+import { config } from "@/config";
+import { trimAfterDrag, type TrimValues } from "@/engine/slotEdit";
+import type { Slot } from "@/engine/types";
+import { useToast } from "@/hooks/use-toast";
+import { useAppStore } from "@/store/appStore";
+import { usePlayerStore } from "@/store/playerStore";
+import type { SlotMediaInfo } from "@/ui/hooks/useMediaInfo";
+
+/** "0:04" — the ruler's time labels (the reference shows m:ss). */
+function formatMark(seconds: number): string {
+  const safe = Math.max(0, Math.floor(seconds));
+  return `${Math.floor(safe / 60)}:${String(safe % 60).padStart(2, "0")}`;
+}
+
+/** One reorder gesture's live state (one slot at a time). */
+interface DragState {
+  from: number;
+  startX: number;
+  startY: number;
+  moved: boolean;
+  rects: DOMRect[];
+  /** Touch lift timer id; cleared when the gesture ends or is cancelled. */
+  longPress: number | null;
+}
+
+/** One trim gesture's live state (commit on pointerup, never per move). */
+interface TrimState {
+  index: number;
+  side: "left" | "right";
+  startX: number;
+  /** The slot as the gesture began — all clamps read this snapshot. */
+  base: Slot;
+}
+
+interface TimelineProps {
+  selected: number | null;
+  onSelect(index: number | null): void;
+  info: Map<string, SlotMediaInfo>;
+}
+
+const EMPTY: Slot[] = [];
+
+const Timeline = ({ selected, onSelect, info }: TimelineProps) => {
+  const { toast } = useToast();
+  const project = useAppStore((s) => s.activeProject);
+  const time = usePlayerStore((s) => s.time);
+  const status = usePlayerStore((s) => s.status);
+  const addMedia = useAppStore((s) => s.addMedia);
+  const moveSlot = useAppStore((s) => s.moveSlot);
+  const trimSlot = useAppStore((s) => s.trimSlot);
+  const toggleSlotLock = useAppStore((s) => s.toggleSlotLock);
+
+  const slots = project?.slots ?? EMPTY;
+  const px = config.timeline.pxPerSecond;
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const itemRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const dragRef = useRef<DragState | null>(null);
+  const trimRef = useRef<TrimState | null>(null);
+  const draftRef = useRef<{ index: number; values: TrimValues } | null>(null);
+  const dropRef = useRef<number | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const [dragging, setDragging] = useState<number | null>(null);
+  const [dropping, setDropping] = useState<number | null>(null);
+  const [draft, setDraft] = useState<{ index: number; values: TrimValues } | null>(null);
+
+  const writeDraft = (next: { index: number; values: TrimValues } | null) => {
+    draftRef.current = next;
+    setDraft(next);
+  };
+
+  const durationOf = (slot: Slot, index: number): number =>
+    draft && draft.index === index ? draft.values.duration : slot.duration;
+  const total = slots.reduce((sum, slot, index) => sum + durationOf(slot, index), 0);
+
+  // Stage 06: the playhead sits in the middle — while playing, the strip
+  // scrolls so the current moment stays under it. While paused the user
+  // scrolls freely (trim drags never fight an autoscroll).
+  useEffect(() => {
+    const element = scrollRef.current;
+    if (!element || status !== "playing") return;
+    element.scrollLeft = time * px - element.clientWidth / 2;
+  }, [time, status, px]);
+
+  const ruler: number[] = [];
+  for (let t = 0; t <= total + 1e-9; t += config.timeline.rulerStepSec) ruler.push(t);
+
+  // ---- reorder gesture ------------------------------------------------
+
+  const slotDown = (event: React.PointerEvent<HTMLDivElement>, index: number) => {
+    if (event.button !== 0) return;
+    const rects = itemRefs.current.map((element) =>
+      element ? element.getBoundingClientRect() : ({ left: 0, right: 0, width: 0 } as DOMRect),
+    );
+    const gesture: DragState = {
+      from: index,
+      startX: event.clientX,
+      startY: event.clientY,
+      moved: false,
+      rects,
+      longPress: null,
+    };
+    dragRef.current = gesture;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    if (event.pointerType !== "mouse") {
+      // Touch: hold to lift, otherwise the browser scrolls the strip.
+      gesture.longPress = window.setTimeout(() => {
+        if (dragRef.current === gesture && !gesture.moved) {
+          gesture.moved = true;
+          dropRef.current = index;
+          setDragging(index);
+          setDropping(index);
+        }
+      }, config.timeline.longPressMs);
+    }
+  };
+
+  const slotMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    const gesture = dragRef.current;
+    if (!gesture) return;
+    const distance = Math.hypot(event.clientX - gesture.startX, event.clientY - gesture.startY);
+    if (!gesture.moved) {
+      // A mouse drag lifts past the threshold; touch waits for the timer.
+      if (event.pointerType !== "mouse" || distance <= config.timeline.dragThresholdPx) return;
+      gesture.moved = true;
+      dropRef.current = gesture.from;
+      setDragging(gesture.from);
+      setDropping(gesture.from);
+    }
+    const rects = gesture.rects;
+    let target = rects.length - 1;
+    for (let i = 0; i < rects.length; i += 1) {
+      const rect = rects[i];
+      if (!rect) continue;
+      if (event.clientX < rect.left) {
+        target = i;
+        break;
+      }
+      if (event.clientX <= rect.right) {
+        target = i;
+        break;
+      }
+    }
+    dropRef.current = target;
+    setDropping(target);
+  };
+
+  const slotUp = (event: React.PointerEvent<HTMLDivElement>) => {
+    const gesture = dragRef.current;
+    dragRef.current = null;
+    if (gesture?.longPress) window.clearTimeout(gesture.longPress);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    if (!gesture) return;
+    if (gesture.moved) {
+      const to = dropRef.current;
+      if (to !== null && to !== gesture.from) {
+        moveSlot(gesture.from, to);
+        if (selected === gesture.from) onSelect(to); // the panel follows the clip
+      }
+    } else {
+      onSelect(gesture.from); // a tap opens the slot panel (Stage 06)
+    }
+    dropRef.current = null;
+    setDragging(null);
+    setDropping(null);
+  };
+
+  const slotCancel = () => {
+    const gesture = dragRef.current;
+    dragRef.current = null;
+    if (gesture?.longPress) window.clearTimeout(gesture.longPress);
+    dropRef.current = null;
+    setDragging(null);
+    setDropping(null);
+  };
+
+  // ---- trim gesture (FR-9 fine-trim) ----------------------------------
+
+  const trimDown = (
+    event: React.PointerEvent<HTMLDivElement>,
+    index: number,
+    side: "left" | "right",
+  ) => {
+    event.stopPropagation(); // the handle never starts a reorder
+    const slot = slots[index];
+    if (!slot) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    trimRef.current = { index, side, startX: event.clientX, base: slot };
+    writeDraft({
+      index,
+      values: { sourceIn: slot.sourceIn, sourceOut: slot.sourceOut, duration: slot.duration },
+    });
+  };
+
+  const trimMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    const gesture = trimRef.current;
+    if (!gesture) return;
+    const media = info.get(gesture.base.mediaId);
+    if (!media) return; // the source's duration is unknown yet
+    const deltaSec = (event.clientX - gesture.startX) / px;
+    writeDraft({
+      index: gesture.index,
+      values: trimAfterDrag(gesture.base, media, gesture.side, deltaSec),
+    });
+  };
+
+  const trimUp = () => {
+    const gesture = trimRef.current;
+    const shown = draftRef.current;
+    trimRef.current = null;
+    if (gesture && shown && shown.index === gesture.index) {
+      const { values } = shown;
+      const moved =
+        Math.abs(values.sourceIn - gesture.base.sourceIn) +
+          Math.abs(values.sourceOut - gesture.base.sourceOut) +
+          Math.abs(values.duration - gesture.base.duration) >
+        1e-6;
+      if (moved) trimSlot(gesture.index, values); // one gesture, one undo step
+    }
+    writeDraft(null);
+  };
+
+  const trimCancel = () => {
+    trimRef.current = null;
+    writeDraft(null);
+  };
+
+  // ---- add media (FR-26, the red round +) -----------------------------
+
+  const onFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const result = await addMedia(Array.from(files));
+    if (result.added > 0) {
+      toast({ title: `Added ${result.added} clip${result.added === 1 ? "" : "s"}.` });
+    }
+    const failure = result.failures[0];
+    if (failure) {
+      const count = result.failures.length;
+      toast({
+        title: `${count} file${count === 1 ? "" : "s"} couldn't be added.`,
+        description: `${failure.name} — ${failure.reason}`,
+      });
+    }
+  };
+
+  return (
+    <div data-testid="timeline" className="px-2">
+      <input
+        ref={fileRef}
+        type="file"
+        accept="image/*,video/*"
+        multiple
+        hidden
+        data-testid="add-media-input"
+        onChange={(event) => {
+          const files = event.target.files;
+          event.target.value = ""; // the same file may be added again later
+          void onFiles(files);
+        }}
+      />
+
+      <div className="flex items-center gap-2">
+        {/* Stage 06: the red round plus at the left adds more media. */}
+        <button
+          data-testid="timeline-add"
+          aria-label="Add more media"
+          onClick={() => fileRef.current?.click()}
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-add text-white shadow-md transition active:scale-95"
+        >
+          <Plus className="h-6 w-6" />
+        </button>
+
+        <div className="relative min-w-0 flex-1">
+          <div ref={scrollRef} className="overflow-x-auto overflow-y-hidden">
+            <div className="relative w-max">
+              {/* The filmstrip: contiguous slot thumbnails (reference 022821). */}
+              <div className="flex h-14 bg-black/30">
+                {slots.map((slot, index) => {
+                  const media = info.get(slot.mediaId);
+                  const isSelected = selected === index;
+                  const isDragging = dragging === index;
+                  const isDropTarget = dragging !== null && dropping === index && dragging !== index;
+                  return (
+                    <div
+                      key={slot.id}
+                      ref={(element) => {
+                        itemRefs.current[index] = element;
+                      }}
+                      data-testid={`timeline-slot-${index}`}
+                      data-duration={durationOf(slot, index)}
+                      data-locked={slot.locked}
+                      aria-label={[
+                        `Clip ${index + 1}`,
+                        media?.name ?? "clip",
+                        `${durationOf(slot, index).toFixed(1)} seconds`,
+                        slot.locked ? "locked" : null,
+                      ]
+                        .filter(Boolean)
+                        .join(", ")}
+                      className={[
+                        "relative h-full shrink-0 select-none overflow-hidden bg-white/10",
+                        isSelected ? "z-10 ring-2 ring-primary" : "",
+                        isDragging ? "z-20 opacity-50" : "",
+                        isDropTarget ? "ring-2 ring-add" : "",
+                        dragging === null ? "cursor-pointer" : "",
+                      ].join(" ")}
+                      style={{ width: durationOf(slot, index) * px }}
+                      draggable={false}
+                      onPointerDown={(event) => slotDown(event, index)}
+                      onPointerMove={slotMove}
+                      onPointerUp={slotUp}
+                      onPointerCancel={slotCancel}
+                    >
+                      {media?.thumb ? (
+                        <img
+                          src={media.thumb}
+                          alt=""
+                          draggable={false}
+                          className="pointer-events-none h-full w-full object-cover"
+                        />
+                      ) : (
+                        <div className="h-full w-full bg-gradient-to-br from-white/15 to-white/5" />
+                      )}
+
+                      {/* Trim handles on the selected slot (Stage 06). */}
+                      {isSelected && (
+                        <>
+                          <div
+                            data-testid="trim-handle-left"
+                            aria-label="Trim start"
+                            className="absolute inset-y-0 left-0 z-10 w-4 cursor-ew-resize touch-none"
+                            onPointerDown={(event) => trimDown(event, index, "left")}
+                            onPointerMove={trimMove}
+                            onPointerUp={trimUp}
+                            onPointerCancel={trimCancel}
+                          >
+                            <span className="absolute inset-y-2 left-0.5 w-1 rounded-r bg-white shadow" />
+                          </div>
+                          <div
+                            data-testid="trim-handle-right"
+                            aria-label="Trim end"
+                            className="absolute inset-y-0 right-0 z-10 w-4 cursor-ew-resize touch-none"
+                            onPointerDown={(event) => trimDown(event, index, "right")}
+                            onPointerMove={trimMove}
+                            onPointerUp={trimUp}
+                            onPointerCancel={trimCancel}
+                          >
+                            <span className="absolute inset-y-2 right-0.5 w-1 rounded-l bg-white shadow" />
+                          </div>
+                        </>
+                      )}
+
+                      {/* Stage 06: a lock icon on each slot (Flow D). It sits
+                          above the trim handles and toggles without opening
+                          the panel. */}
+                      <button
+                        data-testid={`slot-lock-${index}`}
+                        aria-label={
+                          slot.locked ? `Unlock clip ${index + 1}` : `Lock clip ${index + 1}`
+                        }
+                        aria-pressed={slot.locked}
+                        onPointerDown={(event) => event.stopPropagation()}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          toggleSlotLock(index);
+                        }}
+                        className="absolute left-1 top-1 z-20 rounded bg-black/60 p-1 transition active:scale-90"
+                      >
+                        {slot.locked ? (
+                          <Lock className="h-3 w-3 text-primary" />
+                        ) : (
+                          <LockOpen className="h-3 w-3 text-white/80" />
+                        )}
+                      </button>
+                    </div>
+                  );
+                })}
+                {slots.length === 0 && (
+                  <div className="flex h-full items-center px-3 text-xs text-white/50">
+                    No clips yet — tap + to add some.
+                  </div>
+                )}
+              </div>
+
+              {/* The ruler under the strip (reference 023140). */}
+              <div className="relative h-4 border-t border-white/10 bg-black/30">
+                {ruler.map((t) => (
+                  <span
+                    key={t}
+                    className={`absolute top-0.5 text-[9px] tabular-nums text-white/60 ${
+                      t === 0 ? "left-1" : "-translate-x-1/2"
+                    }`}
+                    style={t === 0 ? undefined : { left: t * px }}
+                  >
+                    {formatMark(t)}
+                  </span>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Stage 06: "a playhead in the middle" — fixed to the centre of
+              the scroller while the strip moves beneath it. */}
+          <div className="pointer-events-none absolute inset-y-1 left-1/2 z-30 w-0.5 -translate-x-1/2 rounded bg-white shadow-[0_0_4px_rgba(0,0,0,0.6)]" />
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default Timeline;

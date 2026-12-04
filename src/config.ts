@@ -283,6 +283,28 @@ export const config = {
   },
 
   /**
+   * Timeline (M9, Stage 06 screen 5: "slot thumbnails, a playhead in the
+   * middle, trim handles" — Flow E / FR-9 fine-trim, FR-26 manual adjusting).
+   * DEFAULT numbers, tuned in the Stage 16 loop:
+   * - pxPerSecond: how many pixels one wall-clock second occupies in the
+   *   strip; the same scale turns a trim-drag's pixels into seconds and
+   *   spaces the ruler.
+   * - rulerStepSec: spacing of the ruler's time labels.
+   * - dragThresholdPx: movement that turns a slot tap into a reorder drag
+   *   (below it the gesture is a tap that opens the slot panel).
+   * - longPressMs: how long a touch must be held before the slot lifts for
+   *   a reorder on a phone (before that the gesture scrolls the strip).
+   * Comfortable trim ranges come from `holds` above — one set of numbers
+   * for fitting and for the manual handles.
+   */
+  timeline: {
+    pxPerSecond: 40,
+    rulerStepSec: 2,
+    dragThresholdPx: 6,
+    longPressMs: 350,
+  },
+
+  /**
    * Preset fallback parameters (M2, Stage 10: "presets are pure functions of
    * time"): used when a PresetRef carries no params of its own. The zooms
    * frame the photo moves (push-in / pull-out); slowRate and fastRate are the

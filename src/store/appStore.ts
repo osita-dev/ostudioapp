@@ -12,7 +12,13 @@
  */
 import { create } from "zustand";
 import { nanoid } from "nanoid";
-import { analyzeBatch, CancelToken, type AnalysisRunner } from "@/analysis/pipeline";
+import {
+  analyzeBatch,
+  CancelToken,
+  type AnalysisRunner,
+  type BatchItem,
+  type BatchProgress,
+} from "@/analysis/pipeline";
 import { createAnalysisRunner, createBeatRunner, type WorkerRunner } from "@/analysis/client";
 import type { BeatJob } from "@/analysis/beats";
 import { config } from "@/config";
@@ -21,16 +27,32 @@ import { kindFromFile, type MediaKind, type PickerTab } from "@/media/metadata";
 import type { FittingItem, LengthChoice } from "@/engine/fitting";
 import {
   buildProject,
+  fillFor,
   findBestParts,
   makeGrid,
+  refRate,
   resolveTargetLength,
   type BeatGrid,
   type BuildInputs,
   type BuildMediaInput,
   type LockedSlot,
 } from "@/engine/build";
+import {
+  appendSlots,
+  applyTrim,
+  makeAddedSlot,
+  moveSlot as moveSlotIn,
+  removeSlot,
+  reflow,
+  toggleLock,
+  trimFor,
+  withPreset,
+  type EditMedia,
+  type PresetField,
+  type TrimValues,
+} from "@/engine/slotEdit";
 import { DEFAULT_STYLE_ID, getStyle } from "@/engine/styles";
-import type { AnalysisWindow, BeatMap, MediaAnalysis, Project } from "@/engine/types";
+import type { AnalysisWindow, BeatMap, MediaAnalysis, PresetRef, Project } from "@/engine/types";
 import type { PoolItem } from "@/render/mediaPool";
 import { getAnalysis, putAnalysis, putBeatMap, type MediaItem } from "@/storage/db";
 
@@ -164,6 +186,20 @@ interface AppState {
   setKeepOrder(keepOrder: boolean): void;
   /** M8 FR-19: Lock all / Unlock all — one action, one history entry. */
   setLockedAll(locked: boolean): void;
+  /** M9 Flow E: one preset dropdown change on one slot — one undo step. */
+  setSlotPreset(index: number, field: PresetField, value: PresetRef | null, media: EditMedia): void;
+  /** M9 FR-9: commit a trim gesture (already clamped by slotEdit's drag math). */
+  trimSlot(index: number, next: TrimValues): void;
+  /** M9 FR-26: move a slot to another position — one undo step. */
+  moveSlot(from: number, to: number): void;
+  /** M9 FR-26: delete a slot — one undo step (the last clip stays, flagged). */
+  deleteSlot(index: number): void;
+  /** M9 Flow D: toggle one slot's lock icon — one undo step. */
+  toggleSlotLock(index: number): void;
+  /** M9 FR-26: import more media with the red + and append it to the end. */
+  addMedia(files: File[]): Promise<{ added: number; failures: ImportFailure[] }>;
+  /** M9: swap a slot's clip for a newly imported file — one undo step. */
+  replaceSlotMedia(index: number, file: File): Promise<{ ok: boolean; reason?: string }>;
   /** M8: step back exactly one action (Stage 07: one shuffle is one step). */
   undo(): void;
   /** M8: step forward again after an undo. */
@@ -202,6 +238,43 @@ const BUILD_STEPS: ReadonlyArray<{ id: string; label: string }> = [
 /** One turn of the event loop: React commits and the browser paints. */
 function hold(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** A friendly message for a caught import/analysis error (Flow J). */
+function reasonOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * FR-9 for one batch of videos (Stage 07 rules), with progress and Cancel.
+ * Shared by the initial import (Flow A step 3) and M9's add / replace media
+ * (Flow E): the results land in the same per-media-id cache either way. A
+ * failure never blocks the callers — they fall back to the head slice
+ * (Flow J) and name the problem in their failures list.
+ */
+async function analyzeVideos(
+  videos: BatchItem[],
+  token: CancelToken,
+  runner: AnalysisRunner,
+  onProgress: (progress: BatchProgress) => void,
+): Promise<{ analyses: Map<string, MediaAnalysis>; failures: ImportFailure[] }> {
+  if (videos.length === 0) return { analyses: new Map(), failures: [] };
+  try {
+    const result = await analyzeBatch(videos, {
+      windowSec: config.sample.videoSliceSec,
+      store: { load: getAnalysis, save: putAnalysis },
+      runner,
+      token,
+      onProgress,
+    });
+    return { analyses: new Map(result.analyses), failures: result.failures };
+  } catch (error) {
+    // Analysis never blocks the import itself (Flow J): name the problem.
+    return {
+      analyses: new Map(),
+      failures: [{ name: "video analysis", reason: reasonOf(error) }],
+    };
+  }
 }
 
 /** A project without its music (M5 cancel/remove paths). */
@@ -400,61 +473,44 @@ export const useAppStore = create<AppState>((set, get) => ({
     // video at its best window. Stage 05 Flow A step 3 — the phase shows
     // progress with Cancel, visible behind the length sheet.
     const analysisPromise = (async () => {
-      const videos = usable.filter(
-        (item): item is (typeof usable)[number] & { kind: "video" } =>
-          item.kind === "video" && item.duration > 0,
-      );
-      const analyses = new Map<string, MediaAnalysis>();
-      let analysisFailures: ImportFailure[] = [];
-      if (videos.length > 0) {
-        const token = new CancelToken();
-        const runner = createAnalysisRunner();
-        activeToken = token;
-        activeRunner = runner;
-        set({ analyzing: { total: videos.length, done: 0, current: null, fraction: 0 } });
-        try {
-          const result = await analyzeBatch(
-            videos.map((item) => ({
-              id: item.id,
-              name: item.name,
-              opfsPath: item.opfsPath,
-              duration: item.duration,
-              hasAudio: item.hasAudio,
-            })),
-            {
-              windowSec: config.sample.videoSliceSec,
-              store: { load: getAnalysis, save: putAnalysis },
-              runner,
-              token,
-              onProgress: (progress) =>
-                set({
-                  analyzing: {
-                    total: progress.total,
-                    done: progress.done,
-                    current: progress.current,
-                    fraction: progress.fraction,
-                  },
-                }),
-            },
-          );
-          for (const [id, analysis] of result.analyses) analyses.set(id, analysis);
-          analysisFailures = result.failures;
-        } catch (error) {
-          // Analysis never blocks the import itself (Flow J): name the problem.
-          analysisFailures = [
-            {
-              name: "video analysis",
-              reason: error instanceof Error ? error.message : String(error),
-            },
-          ];
-        } finally {
-          runner.dispose();
-          activeToken = null;
-          activeRunner = null;
-          set({ analyzing: null });
-        }
+      const videos = usable
+        .filter(
+          (item): item is (typeof usable)[number] & { kind: "video" } =>
+            item.kind === "video" && item.duration > 0,
+        )
+        .map((item) => ({
+          id: item.id,
+          name: item.name,
+          opfsPath: item.opfsPath,
+          duration: item.duration,
+          hasAudio: item.hasAudio,
+        }));
+      if (videos.length === 0) {
+        return { analyses: new Map<string, MediaAnalysis>(), failures: [] as ImportFailure[] };
       }
-      return { analyses, failures: analysisFailures };
+
+      const token = new CancelToken();
+      const runner = createAnalysisRunner();
+      activeToken = token;
+      activeRunner = runner;
+      set({ analyzing: { total: videos.length, done: 0, current: null, fraction: 0 } });
+      try {
+        return await analyzeVideos(videos, token, runner, (progress) =>
+          set({
+            analyzing: {
+              total: progress.total,
+              done: progress.done,
+              current: progress.current,
+              fraction: progress.fraction,
+            },
+          }),
+        );
+      } finally {
+        runner.dispose();
+        activeToken = null;
+        activeRunner = null;
+        set({ analyzing: null });
+      }
     })();
 
     const [choice, analysis] = await Promise.all([sheetPromise, analysisPromise]);
@@ -764,6 +820,250 @@ export const useAppStore = create<AppState>((set, get) => ({
         ),
       },
     }));
+  },
+
+  setSlotPreset: (index, field, value, media) => {
+    const { activeProject } = get();
+    const slot = activeProject?.slots[index];
+    if (!activeProject || !slot) return;
+    const current =
+      field === "effect"
+        ? slot.effect
+        : field === "transitionOut"
+          ? slot.transitionOut
+          : field === "speed"
+            ? slot.speed
+            : slot.camera;
+    // Picking the row that is already active spends no undo step.
+    if ((current?.id ?? null) === (value?.id ?? null)) return;
+    const slots = withPreset(activeProject.slots, index, field, value, media);
+    set((state) => ({ ...withHistory(state), activeProject: { ...activeProject, slots } }));
+  },
+
+  trimSlot: (index, next) => {
+    const { activeProject } = get();
+    if (!activeProject || !activeProject.slots[index]) return;
+    const slots = applyTrim(activeProject.slots, index, next);
+    set((state) => ({ ...withHistory(state), activeProject: { ...activeProject, slots } }));
+  },
+
+  moveSlot: (from, to) => {
+    const { activeProject } = get();
+    if (!activeProject || from === to || !activeProject.slots[from] || !activeProject.slots[to]) return;
+    const slots = moveSlotIn(activeProject.slots, from, to);
+    set((state) => ({ ...withHistory(state), activeProject: { ...activeProject, slots } }));
+  },
+
+  deleteSlot: (index) => {
+    const { activeProject } = get();
+    // The renderer and the rebuild paths need at least one clip; the UI says
+    // so before calling (flagged to the owner — an empty timeline may come).
+    if (!activeProject || activeProject.slots.length <= 1 || !activeProject.slots[index]) return;
+    const slots = removeSlot(activeProject.slots, index);
+    set((state) => ({ ...withHistory(state), activeProject: { ...activeProject, slots } }));
+  },
+
+  toggleSlotLock: (index) => {
+    const { activeProject } = get();
+    if (!activeProject || !activeProject.slots[index]) return;
+    const slots = toggleLock(activeProject.slots, index);
+    set((state) => ({ ...withHistory(state), activeProject: { ...activeProject, slots } }));
+  },
+
+  addMedia: async (files) => {
+    const { activeProject, importing, analyzing } = get();
+    if (!activeProject || importing || analyzing || files.length === 0) {
+      return { added: 0, failures: [] };
+    }
+
+    // 1. Store the files first (probe → OPFS → thumbnail → IndexedDB); the
+    // timeline adds clips, not music, so audio files are named and skipped.
+    const failures: ImportFailure[] = [];
+    const imported: MediaItem[] = [];
+    for (const file of files) {
+      const kind = kindFromFile(file.name, file.type);
+      if (!kind || kind === "audio") {
+        failures.push({ name: file.name, reason: "Not a photo or video." });
+        continue;
+      }
+      try {
+        imported.push(await importFile(file));
+      } catch (error) {
+        failures.push({ name: file.name, reason: reasonOf(error) });
+      }
+    }
+    const usable = imported.filter(
+      (item): item is MediaItem & { kind: "video" | "photo" } =>
+        item.kind === "video" || item.kind === "photo",
+    );
+    if (usable.length === 0) return { added: 0, failures };
+
+    // 2. FR-9 applies to added clips too: find their best part, with progress
+    // and Cancel in the editor banner (a Cancel just stops the search — the
+    // files are stored and the slots land with the head-slice fallback).
+    let analyses = new Map<string, MediaAnalysis>();
+    const videos = usable.filter((item) => item.kind === "video" && item.duration > 0);
+    if (videos.length > 0) {
+      const token = new CancelToken();
+      const runner = createAnalysisRunner();
+      activeToken = token;
+      activeRunner = runner;
+      set({ analyzing: { total: videos.length, done: 0, current: null, fraction: 0 } });
+      try {
+        const result = await analyzeVideos(videos, token, runner, (progress) =>
+          set({
+            analyzing: {
+              total: progress.total,
+              done: progress.done,
+              current: progress.current,
+              fraction: progress.fraction,
+            },
+          }),
+        );
+        analyses = result.analyses;
+        failures.push(...result.failures);
+      } finally {
+        runner.dispose();
+        activeToken = null;
+        activeRunner = null;
+        set({ analyzing: null });
+      }
+    }
+
+    // 3. Append at the end — one history entry for the whole add (Flow E).
+    set((state) => {
+      if (!state.activeProject) return {};
+      const addedSlots = usable.map((item) =>
+        makeAddedSlot(item, analyses.get(item.id)?.windows[0] ?? null),
+      );
+      const inputs: BuildMediaInput[] = usable.map((item) => ({
+        id: item.id,
+        kind: item.kind,
+        duration: item.duration,
+        width: item.width,
+        height: item.height,
+      }));
+      return {
+        ...withHistory(state),
+        activeProject: {
+          ...state.activeProject,
+          slots: appendSlots(state.activeProject.slots, addedSlots),
+          // The batch's library grows with it, so a later shuffle/style
+          // rebuild can pick the new clips too (buildInputs kept in sync).
+          mediaIds: [...state.activeProject.mediaIds, ...usable.map((item) => item.id)],
+        },
+        buildInputs: state.buildInputs
+          ? { ...state.buildInputs, media: [...state.buildInputs.media, ...inputs] }
+          : state.buildInputs,
+        previewMedia: [
+          ...(state.previewMedia ?? []),
+          ...usable.map((item) => ({ id: item.id, kind: item.kind, opfsPath: item.opfsPath })),
+        ],
+      };
+    });
+    return { added: usable.length, failures };
+  },
+
+  replaceSlotMedia: async (index, file) => {
+    const { activeProject, importing, analyzing } = get();
+    const slot = activeProject?.slots[index];
+    if (!activeProject || !slot || importing || analyzing) {
+      return { ok: false, reason: "No clip to replace right now." };
+    }
+    const kind = kindFromFile(file.name, file.type);
+    if (!kind || kind === "audio") return { ok: false, reason: "Not a photo or video." };
+
+    let item: MediaItem;
+    try {
+      item = await importFile(file);
+    } catch (error) {
+      return { ok: false, reason: reasonOf(error) };
+    }
+    if (item.kind !== "video" && item.kind !== "photo") {
+      return { ok: false, reason: "Not a photo or video." };
+    }
+
+    // The new clip gets the same treatment as an added one: FR-9 finds its
+    // best part first (progress + Cancel), then the swap keeps the slot's
+    // position, duration and presets (Replace in the Stage 06 slot panel).
+    let window: AnalysisWindow | null = null;
+    if (item.kind === "video" && item.duration > 0) {
+      const token = new CancelToken();
+      const runner = createAnalysisRunner();
+      activeToken = token;
+      activeRunner = runner;
+      set({ analyzing: { total: 1, done: 0, current: item.name, fraction: 0 } });
+      try {
+        const result = await analyzeVideos([item], token, runner, (progress) =>
+          set({
+            analyzing: {
+              total: progress.total,
+              done: progress.done,
+              current: progress.current,
+              fraction: progress.fraction,
+            },
+          }),
+        );
+        window = result.analyses.get(item.id)?.windows[0] ?? null;
+      } finally {
+        runner.dispose();
+        activeToken = null;
+        activeRunner = null;
+        set({ analyzing: null });
+      }
+    }
+
+    // Selection may have moved while the file imported — then the swap is
+    // dropped (the stored file stays; it can be picked again any time).
+    const current = get().activeProject;
+    if (!current || current.slots[index]?.mediaId !== slot.mediaId) {
+      return { ok: false, reason: "The selection changed while importing." };
+    }
+
+    const trim = trimFor(item, window, slot.duration, refRate(slot.speed));
+    const input: BuildMediaInput = {
+      id: item.id,
+      kind: item.kind,
+      duration: item.duration,
+      width: item.width,
+      height: item.height,
+    };
+    set((state) => {
+      if (!state.activeProject) return {};
+      const slots = state.activeProject.slots.slice();
+      const target = slots[index];
+      if (!target) return {};
+      slots[index] = {
+        ...target,
+        mediaId: item.id,
+        sourceIn: trim.sourceIn,
+        sourceOut: trim.sourceOut,
+        duration: trim.duration,
+        fill: fillFor(item),
+      };
+      return {
+        ...withHistory(state),
+        activeProject: {
+          ...state.activeProject,
+          slots: reflow(slots),
+          mediaIds: state.activeProject.mediaIds.includes(item.id)
+            ? state.activeProject.mediaIds
+            : [...state.activeProject.mediaIds, item.id],
+        },
+        // The library grows (the original file stays a candidate, like a
+        // skipped clip — flagged): undo/redo snapshot both sides already.
+        buildInputs: state.buildInputs
+          ? {
+              ...state.buildInputs,
+              media: state.buildInputs.media.some((m) => m.id === item.id)
+                ? state.buildInputs.media
+                : [...state.buildInputs.media, input],
+            }
+          : state.buildInputs,
+        previewMedia: [...(state.previewMedia ?? []), { id: item.id, kind: item.kind, opfsPath: item.opfsPath }],
+      };
+    });
+    return { ok: true };
   },
 
   undo: () => {

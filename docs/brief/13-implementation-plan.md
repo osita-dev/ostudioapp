@@ -13,7 +13,7 @@ Build in this order. Each milestone has a "done when" line. Do not start the nex
 - **M8 Shuffle, locks, order toggle, second style (cinematic).** Done when: locked slots never change their clip or trim, and shuffle is one undo step.
 - **M9 Editor UI.** Editor screen, timeline, trim handles, slot panels with preset dropdowns, tool row, drawers, undo and redo. Done when: every action in Flow E works and is undoable.
 - **M10 Sound.** Ducking, balance slider, double-tick mute, transition sound effects, waveform. Done when: preview and export sound the same.
-- **M11 Drafts and responsive layout.** Autosave, Home drafts list, tablet and desktop layout. Done when: closing and reopening restores any project exactly, and the layout adapts at the three sizes.
+- **M11 Drafts and responsive layout.** Autosave, Home drafts list, mobile, tablet and desktop layout. Done when: closing and reopening restores any project exactly, and the layout adapts at the three sizes.
 - **M12 Text motion, extra effects, polish, device testing, launch.** Done when: the acceptance checklist in Stage 15 passes on a real mid-range Android phone.
 
 ## Owner note (recorded at M0)
