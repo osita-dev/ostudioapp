@@ -24,3 +24,11 @@ export const cameraPushIn: CameraPreset = (timeInSlot, params) => {
   const progress = duration > 0 ? Math.min(Math.max(timeInSlot / duration, 0), 1) : 1;
   return { zoom: 1 + (zoomTo - 1) * progress, offsetX: 0, offsetY: 0 };
 };
+
+/** Slow pull out from params.zoomTo back to 1 across the slot (photos, M7). */
+export const cameraPullOut: CameraPreset = (timeInSlot, params) => {
+  const zoomTo = params.zoomTo ?? config.presets.pullOutZoom;
+  const duration = params.durationSec ?? config.holds.photo.default;
+  const progress = duration > 0 ? Math.min(Math.max(timeInSlot / duration, 0), 1) : 1;
+  return { zoom: zoomTo - (zoomTo - 1) * progress, offsetX: 0, offsetY: 0 };
+};

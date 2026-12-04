@@ -4,6 +4,7 @@ import { TooltipProvider } from "@/ui/components/tooltip";
 import { useToast } from "@/hooks/use-toast";
 import HomeScreen from "@/ui/screens/HomeScreen";
 import PickerScreen from "@/ui/screens/PickerScreen";
+import BuildingScreen from "@/ui/screens/BuildingScreen";
 import EditorScreen from "@/ui/screens/EditorScreen";
 import SplashScreen from "@/ui/screens/SplashScreen";
 import { useAppStore } from "@/store/appStore";
@@ -46,6 +47,8 @@ const App = () => {
     <TooltipProvider>
       {screen === "picker" ? (
         <PickerScreen />
+      ) : screen === "building" ? (
+        <BuildingScreen />
       ) : screen === "editor" ? (
         <EditorScreen />
       ) : (

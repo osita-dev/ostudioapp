@@ -10,6 +10,30 @@ export interface PresetRef {
   params?: Record<string, number>;
 }
 
+/**
+ * A style's data (Stage 08). M7 adds `heavyEffectIds` to the brief's shape:
+ * `maxHeavyEffectRatio` needs to know which effects count as heavy. Only ids
+ * the renderer supports may appear in `allowed` — the energetic lists grow
+ * as the effect and sound milestones land.
+ */
+export interface StylePreset {
+  id: string; // 'energetic', 'cinematic'
+  label: string;
+  defaultBpm: number; // tempo grid when there is no music (Stage 07)
+  beatsPerSlot: { normal: [number, number]; onDrop: number };
+  allowed: {
+    camera: PresetRef[];
+    effects: PresetRef[];
+    transitions: PresetRef[];
+    speed: PresetRef[];
+    sfx: Record<string, string>; // transition id -> sound file (M10)
+  };
+  look: PresetRef[]; // grade, grain, vignette… (rendered in later milestones)
+  maxHeavyEffectRatio: number;
+  /** Which allowed effects the heavy-effect cap counts (M7 addition). */
+  heavyEffectIds: string[];
+}
+
 export interface Slot {
   id: string;
   mediaId: string;

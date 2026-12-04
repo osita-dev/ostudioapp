@@ -1,6 +1,7 @@
 /**
  * M2 done-when (Stage 13): "a hand-written Project JSON plays with sound."
- * Flow: import a batch → the editor opens with the sample Project → Play →
+ * Flow: import a batch → the editor opens with a playable project (M7: the
+ * real builder's; the hand-written sample proved the path in M2) → Play →
  * the audio clock advances the playhead (proof the clock, the stage and the
  * video pool run together), then Pause holds it. The audible half is proven
  * on the owner's phone (the local fixtures are silent by construction).
@@ -8,7 +9,7 @@
 import { expect, test } from "@playwright/test";
 import { confirmLength, fixtureFiles } from "./fixtures";
 
-test("import opens the editor and the sample project plays", async ({ page }) => {
+test("import opens the editor and the built project plays", async ({ page }) => {
   const fixtures = fixtureFiles();
 
   await page.goto("/");
@@ -21,7 +22,7 @@ test("import opens the editor and the sample project plays", async ({ page }) =>
     timeout: 60_000,
   });
 
-  // The editor opens with the hand-written sample Project (M2 entry path).
+  // The editor opens with the project M7's builder made for this batch.
   const play = page.getByRole("button", { name: "Play" });
   await expect(play).toBeVisible({ timeout: 30_000 });
   await expect(play).toBeEnabled({ timeout: 30_000 }); // preview loaded and ready

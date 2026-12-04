@@ -214,7 +214,8 @@ export const config = {
 
   /**
    * Hand-written sample project (M2, Stage 13: "a hand-written Project JSON
-   * plays with sound"). It plays until the real builder arrives (M7).
+   * plays with sound"). It keeps playing in the M2 tests; the import path
+   * switched to the real builder in M7.
    * maxSlots caps the edit; videoSliceSec is the head slice taken from each
    * clip (inside Stage 07's 1..8 s video range); seed keeps it deterministic.
    */
@@ -225,12 +226,55 @@ export const config = {
   },
 
   /**
+   * Engine v1 building (M7, Stage 07 "Building slots", DEFAULT — every
+   * number is tuned in the Stage 16 loop):
+   * - defaultSeed: the seed a batch builds with; same inputs + seed give the
+   *   same Project (Stage 13 M7 done-when). Shuffle re-rolls it (M8).
+   * - fillTolerance: how far an item's aspect ratio may sit from 9:16 before
+   *   the slot takes the blurred fill (Stage 07: "shapes that don't fit 9:16").
+   * - beatWeight / dropWeight: multipliers that place heavy effects on beats
+   *   and drops — "extra weight on beats and drops".
+   * - minStepMs: the Building screen holds each of Flow A's four named steps
+   *   at least this long (Stage 05: the screen "shows the building steps" —
+   *   real work alone would flash past in milliseconds; the hold also keeps
+   *   Cancel reachable). DEFAULT, tuned in Stage 16.
+   */
+  build: {
+    defaultSeed: 1,
+    fillTolerance: 0.01,
+    beatWeight: 1.5,
+    dropWeight: 2,
+    minStepMs: 150,
+  },
+
+  /**
+   * Style registry (M7, Stage 07 "Style examples" + Stage 08 StylePreset).
+   * Only numbers live here; the preset ids they govern stay in
+   * `engine/styles.ts`. Energetic: fast cuts every 1–2 beats, every beat on
+   * drops, heavy effects capped to a fraction of slots (DEFAULT).
+   */
+  styles: {
+    energetic: {
+      beatsPerSlotMin: 1,
+      beatsPerSlotMax: 2,
+      beatsPerSlotOnDrop: 1,
+      maxHeavyEffectRatio: 0.3,
+    },
+  },
+
+  /**
    * Preset fallback parameters (M2, Stage 10: "presets are pure functions of
-   * time"): used when a PresetRef carries no params of its own.
+   * time"): used when a PresetRef carries no params of its own. The zooms
+   * frame the photo moves (push-in / pull-out); slowRate and fastRate are the
+   * speed curves the M7 style builder picks from (Stage 07, DEFAULT —
+   * stretch uses the slower one).
    */
   presets: {
     pushInZoom: 1.12, // photo push-in end scale (Stage 07: photos get a slow push)
+    pullOutZoom: 1.12, // photo pull-out start scale (Stage 07: push or pull)
     fadeSec: 0.5, // default crossfade length
+    slowRate: 0.8, // slower speed (stretch / cinematic breathing)
+    fastRate: 1.6, // fast montage slices
   },
 
   /**

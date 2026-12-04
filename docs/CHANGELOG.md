@@ -2,6 +2,81 @@
 
 All notable changes to O Studio, newest first. Format follows Keep a Changelog loosely.
 
+## [0.8.0] — 2026-12-04 — M7 Engine v1: deterministic builder
+
+### Added
+
+- Engine v1 builder in pure `src/engine/build.ts` (Stage 12): `resolveTargetLength`
+  (Auto runs the same `autoSeconds` rule the length sheet shows), `findBestParts`
+  (Stage 04 analysis windows, photos as whole items), a beat grid (`makeGrid`: the
+  track's BPM and phase when music is attached — origin continues past the track end —
+  else the style's default BPM at phase 0), planCount = target ÷ (avg beats × beatSec),
+  then a seeded selection: score each item (`bestParts` first, photos 0 → stable
+  capture-order ties) → pick for the plan, or every item under "all"/reuse, or the whole
+  batch under FR-7 stretch — videos get a seeded k-beat window with drop overrides,
+  photos a hold clamped to their comfort range (2–5 s), `speedRefFor` picks the speed
+  preset for the span. Placement walks capture order: `snapEnd` lands each cut on the
+  beat grid, off-grid fallback when the comfort window is narrower than a beat, unused
+  footage is re-cycled through alternating windows until the target fills, extras extend
+  beat-by-beat round-robin then sub-beat into the last slot. Per-slot: photo camera
+  from the style allow-list minus the applied preset, video camera "none", transition
+  from the allow-list minus the previous slot (last slot null), effect weighted by
+  beat/drop weight and demoted over the floor share, `sfx` from the transition's rule,
+  `fill` "cover" vs "blur" against the aspect tolerance (Stage 07). Ids `slot-N`,
+  unique mediaIds, `skippedMediaIds` in capture order, `music` only with a beatMap,
+  name "Edit". **`build(inputs)` and `build(inputs, parts)` are identical** (done-when:
+  same inputs + seed → same Project).
+- Seeded RNG `src/engine/random.ts` (mulberry32) + `styles.energetic` allow-lists in
+  `src/engine/styles.ts`; presets `pullOut`, `slow`, `fast` added to the Stage 08
+  preset registries (camera `[none,push-in,pull-out]`, transitions `[cut,fade]`, speed
+  `[normal,slow,fast]` — effects/sfx/look stay empty until their milestones).
+- Building screen (Stage 05 Flow A step 5 / Stage 06 screen 4; no reference screenshot
+  exists, brief spec in the established dark-sheet look): full-screen progress view
+  naming the four steps — Reading clips, Finding best parts, Finding beats, Building
+  edit — ticking done→current→pending with a progress bar, plus Cancel.
+  (`src/ui/screens/BuildingScreen.tsx`.)
+- `src/store/appStore.ts` rewiring: `startImport` runs the real work per step inside
+  the loop (file reads, `bestParts`, beat detection for audio, the builder) with paint
+  yields and a per-step display floor (`config.build.minStepMs = 150`, DEFAULT ours: the
+  screen "shows the building steps", and a 16 ms flash would show nothing), and a
+  cancel → back to the picker → sheet re-opened loop for the same batch. `previewMedia`
+  now carries every usable batch item (a music re-snap can re-select slots; M8 shuffle
+  and skipped-clip add-back need the whole pool); `buildInputs` is stored only with the
+  final successful set so cancel/exit can't misalign it with `activeProject`.
+- Flow G resnap: attaching/replacing/removing music re-runs the builder against the
+  current state (`resnapProject`) — with beats on success, back to the default grid on
+  cancel/remove, untouched on a beat failure (Flow J, the attach step already aligned
+  it). Mix, text and name edits survive the re-snap (they are carried over).
+- Config: `build.minStepMs: 150`.
+
+### Tests
+
+- New: `tests/build.test.ts` (20) — done-when determinism ×4 (same inputs+seed →
+  identical project, byte-equal JSON; different seed differs; parts equivalence),
+  grid/phase, selection/fit/reuse/stretch/all, transition rule, photo push-pull,
+  synthetic heavy-cap + sfx rule (via `BuildInputs.style?`), fill vs tolerance, music
+  field; `tests/random.test.ts` (mulberry32 determinism, range, seed spread);
+  `tests/config.test.ts` gained `build.minStepMs`. New e2e `tests/e2e/build.spec.ts`
+  (2): four named steps then the editor; cancel → length sheet with the selection
+  intact → rebuild completes. Export spec's batch trimmed to 2 photos + 4 videos
+  (auto ≈ 18 s timeline, keeps ≥1 video for the `mp4a` assertion); preview spec wording
+  now says "built project". **137 unit, all passing.**
+- `tsc -b` caught a latent `readonly BuildMediaInput[]` → `FittingItem[]` error in
+  `resolveTargetLength` that vitest (esbuild, no typecheck) had passed.
+
+### Notes
+
+- Verification: lint clean, **137/137 unit**, build OK, **e2e 13/13**; Building screen
+  captured at 414×896 (`Temp/opencode/shots/14-building.png`, later frame with three
+  steps ticked in `14-building-late.png`).
+- Flagged M7 calls: style allow-lists carry only renderable presets (heavy-cap/sfx
+  rules tested through a synthetic style); `fill: "blur"` recorded per Stage 07, blur
+  renders later; Cancel returns to the length sheet (startImport re-opens it); photo
+  score 0 → stable capture-order ties; "all" may exceed target; comfort floors win over
+  target (fit at 15 s / 2 photos → 10 s); FR-7 microcopy read as "no new parts / slower"
+  but holds still extend toward the target; off-grid fallback cut when the comfort
+  window is narrower than the beat; `minStepMs = 150` is a display floor, not work.
+
 ## [0.7.0] — 2026-12-03 — M6 Fitting and length UI
 
 ### Added

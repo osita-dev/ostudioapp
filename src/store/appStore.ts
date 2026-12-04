@@ -1,12 +1,12 @@
 /**
- * App store (M1–M6): screen navigation, the pending selection from the
+ * App store (M1–M7): screen navigation, the pending selection from the
  * picker, import progress, the post-import analysis phase (FR-9), the M6
- * length sheet (Flow A step 4, FR-10: it opens while analysis runs), the
- * music upload with its beat search (M5, Stage 05 Flow G), and the sample
- * Project that opens the editor after a batch (M2 entry path, until M7's
- * builder takes over). Store actions are the only way the UI drives
- * imports, analysis, the length choice and music (Stage 09 step 5,
- * Stage 12 layering).
+ * length sheet (Flow A step 4, FR-10: it opens while analysis runs), the M7
+ * building screen (Flow A step 5: the real Engine v1 builder behind the four
+ * named steps, with Cancel), and the music upload with its beat search (M5,
+ * Stage 05 Flow G — M7 re-snaps the edit to the beats it finds). Store
+ * actions are the only way the UI drives imports, analysis, the length
+ * choice, building and music (Stage 09 step 5, Stage 12 layering).
  */
 import { create } from "zustand";
 import { nanoid } from "nanoid";
@@ -17,12 +17,21 @@ import { config } from "@/config";
 import { importFile } from "@/media/importFile";
 import { kindFromFile, type MediaKind, type PickerTab } from "@/media/metadata";
 import type { FittingItem, LengthChoice } from "@/engine/fitting";
-import { buildSampleProject } from "@/engine/sampleProject";
-import type { BeatMap, MediaAnalysis, Project } from "@/engine/types";
+import {
+  buildProject,
+  findBestParts,
+  makeGrid,
+  resolveTargetLength,
+  type BeatGrid,
+  type BuildInputs,
+  type BuildMediaInput,
+} from "@/engine/build";
+import { DEFAULT_STYLE_ID, getStyle } from "@/engine/styles";
+import type { AnalysisWindow, BeatMap, MediaAnalysis, Project } from "@/engine/types";
 import type { PoolItem } from "@/render/mediaPool";
 import { getAnalysis, putAnalysis, putBeatMap, type MediaItem } from "@/storage/db";
 
-export type Screen = "home" | "stage" | "picker" | "editor";
+export type Screen = "home" | "stage" | "picker" | "building" | "editor";
 
 export interface PendingItem {
   id: string;
@@ -60,6 +69,20 @@ export interface AnalysisProgress {
   fraction: number;
 }
 
+/** One Flow A building step (Stage 06 screen 4: named steps, ticking off). */
+export interface BuildStep {
+  id: string;
+  label: string;
+  done: boolean;
+}
+
+/** The Building screen's progress while Engine v1 runs (M7, Flow A step 5). */
+export interface BuildingProgress {
+  steps: BuildStep[];
+  /** Index of the step currently running. */
+  current: number;
+}
+
 /** M5 music upload phases (Stage 07: analysis shows progress and Cancel). */
 export type MusicPhase = "idle" | "importing" | "analyzing";
 
@@ -86,6 +109,10 @@ interface AppState {
   musicFraction: number;
   /** M6: the open length sheet — the imported items the options derive from. */
   lengthSheet: { items: FittingItem[] } | null;
+  /** M7: non-null while the Building screen runs (Flow A step 5). */
+  building: BuildingProgress | null;
+  /** M7: what the active project was built from — Flow G re-snaps against it. */
+  buildInputs: BuildInputs | null;
 
   setScreen(screen: Screen): void;
   setPickerTab(tab: PickerTab): void;
@@ -95,6 +122,8 @@ interface AppState {
   startImport(): Promise<void>;
   /** Stage 07: analysis is cancellable — stops between files and in the worker. */
   cancelAnalysis(): void;
+  /** M7: Cancel on the Building screen — the batch returns to the length sheet. */
+  cancelBuilding(): void;
   clearImportResult(): void;
   /** M5 Flow G: import a music file, attach it, find and cache its beats. */
   uploadMusic(file: File): Promise<void>;
@@ -126,12 +155,55 @@ let musicRunner: WorkerRunner<BeatJob, BeatMap> | null = null;
 let lengthResolve: ((choice: LengthChoice) => void) | null = null;
 let lengthPromise: Promise<LengthChoice> | null = null;
 
+/** M7: the Building screen's Cancel flag (same pattern as the import batch). */
+let buildCancel = false;
+
+/** Flow A step 5 — the brief's four named building steps, in order. */
+const BUILD_STEPS: ReadonlyArray<{ id: string; label: string }> = [
+  { id: "reading", label: "Reading clips" },
+  { id: "best-parts", label: "Finding best parts" },
+  { id: "beats", label: "Finding beats" },
+  { id: "edit", label: "Building edit" },
+];
+
+/** One turn of the event loop: React commits and the browser paints. */
+function hold(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 /** A project without its music (M5 cancel/remove paths). */
 function withoutMusic(project: Project | null): Project | null {
   if (!project || !project.music) return project;
   const rest = { ...project };
   delete rest.music;
   return rest;
+}
+
+/**
+ * M7 Flow G: rebuild the edit from the batch's inputs against `beatMap` (or
+ * the default tempo grid when it is null), keeping the user's mix, text and
+ * name — "beats are found, the edit re-snaps to them" (Stage 05 Flow G).
+ * When no inputs are stored (nothing built this session), only the music
+ * field moves.
+ */
+function resnapProject(
+  state: { activeProject: Project | null; buildInputs: BuildInputs | null },
+  beatMap: BeatMap | null,
+  music?: { mediaId: string; offset: number },
+): Project | null {
+  const { activeProject, buildInputs } = state;
+  if (!activeProject) return activeProject;
+  if (!buildInputs) {
+    return music ? { ...activeProject, music } : withoutMusic(activeProject);
+  }
+  const rebuilt = buildProject({ ...buildInputs, beatMap });
+  const merged = {
+    ...rebuilt,
+    mix: activeProject.mix,
+    text: activeProject.text,
+    name: activeProject.name,
+  };
+  return music ? { ...merged, music } : merged;
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -148,6 +220,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   musicPhase: "idle",
   musicFraction: 0,
   lengthSheet: null,
+  building: null,
+  buildInputs: null,
 
   setScreen: (screen) => set({ screen }),
   setPickerTab: (pickerTab) => set({ pickerTab }),
@@ -199,14 +273,14 @@ export const useAppStore = create<AppState>((set, get) => ({
       });
     }
 
-    // M2 entry path: the batch's files back a hand-written sample Project
-    // that opens straight in the editor (Stage 05 Flow A step 6); M7's
-    // builder takes this hand-off over. The Project carries the length
-    // sheet's choice (M6: Project.targetLength / fitMode).
+    // M7 entry path: the batch's files back a real Engine v1 build that opens
+    // straight in the editor (Stage 05 Flow A steps 5–6). The Project carries
+    // the length sheet's choice (M6: Project.targetLength / fitMode).
     const usable = imported.filter(
       (item): item is (typeof imported)[number] & { kind: "video" | "photo" } =>
         item.kind === "video" || item.kind === "photo",
     );
+    const fittingItems = usable.map(({ kind, duration }) => ({ kind, duration }));
 
     set({ importing: null });
 
@@ -216,7 +290,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     // the default choice applies (Flow J keeps this path unchanged).
     const sheetPromise =
       usable.length > 0
-        ? get().openLengthSheet(usable.map(({ kind, duration }) => ({ kind, duration })))
+        ? get().openLengthSheet(fittingItems)
         : Promise.resolve<LengthChoice>({
             targetLength: "auto",
             fitMode: config.length.defaultFitMode,
@@ -287,19 +361,110 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     const [choice, analysis] = await Promise.all([sheetPromise, analysisPromise]);
 
-    const project = buildSampleProject(usable, {
-      analyses: analysis.analyses,
-      length: choice,
-    });
-    const playable = project.slots.length > 0;
+    // M7, Flow A step 5 (Stage 06 screen 4): the Building screen runs the
+    // brief's four named steps while the real builder works. Every step is
+    // engine work; the yields let React paint the step first, and each step
+    // is held for config.build.minStepMs so the named progress view is
+    // actually seen and Cancel stays reachable (no artificial work). Null
+    // means the user cancelled — the batch goes back to the length sheet.
+    const runBuild = async (inputs: BuildInputs): Promise<Project | null> => {
+      buildCancel = false;
+      const steps = BUILD_STEPS.map((step) => ({ ...step, done: false }));
+      set({ screen: "building", building: { steps, current: 0 } });
+
+      let target = 0;
+      let windows: Map<string, AnalysisWindow> | null = null;
+      let grid: BeatGrid | null = null;
+      let project: Project | null = null;
+
+      for (let i = 0; i < steps.length; i += 1) {
+        const startedAt = Date.now();
+        await hold(0); // paint this step as the current one before its work
+        if (buildCancel) break;
+
+        const step = steps[i]!;
+        if (step.id === "reading") {
+          target = resolveTargetLength(inputs.media, inputs.length);
+        } else if (step.id === "best-parts") {
+          windows = findBestParts(inputs.media, inputs.analyses);
+        } else if (step.id === "beats") {
+          grid = makeGrid(getStyle(inputs.styleId ?? DEFAULT_STYLE_ID), target, inputs.beatMap ?? null);
+        } else {
+          project = buildProject(inputs, {
+            windows: windows ?? findBestParts(inputs.media, inputs.analyses),
+            grid:
+              grid ?? makeGrid(getStyle(inputs.styleId ?? DEFAULT_STYLE_ID), target, inputs.beatMap ?? null),
+          });
+        }
+        if (buildCancel) break;
+
+        steps[i] = { ...step, done: true };
+        set({ building: { steps: [...steps], current: Math.min(i + 1, steps.length - 1) } });
+        const left = config.build.minStepMs - (Date.now() - startedAt);
+        if (left > 0) await hold(left);
+        if (buildCancel) break;
+      }
+
+      set({ building: null });
+      return buildCancel ? null : project;
+    };
+
+    const buildMedia: BuildMediaInput[] = usable.map(({ id, kind, duration, width, height }) => ({
+      id,
+      kind,
+      duration,
+      width,
+      height,
+    }));
+
+    let project: Project | null = null;
+    let builtInputs: BuildInputs | null = null;
+
+    if (usable.length === 0) {
+      // No footage (Flow J): the default choice builds an empty project —
+      // no building screen, exactly as the pre-M7 path (home below).
+      builtInputs = {
+        media: [],
+        length: choice,
+        analyses: analysis.analyses,
+        seed: config.build.defaultSeed,
+        now: Date.now(),
+        projectId: nanoid(),
+      };
+      project = buildProject(builtInputs);
+    } else {
+      let currentChoice = choice;
+      for (;;) {
+        const inputs: BuildInputs = {
+          media: buildMedia,
+          length: currentChoice,
+          analyses: analysis.analyses,
+          seed: config.build.defaultSeed,
+          now: Date.now(),
+          projectId: nanoid(),
+        };
+        project = await runBuild(inputs);
+        if (project) {
+          builtInputs = inputs;
+          break;
+        }
+        // Cancel returns to the picker with the length sheet re-opened for
+        // this batch (the promise was consumed); the loop builds again.
+        set({ screen: "picker" });
+        currentChoice = await get().openLengthSheet(fittingItems);
+      }
+    }
+
+    const playable = (project?.slots.length ?? 0) > 0;
 
     set({
       pending: [],
       activeProject: playable ? project : null,
+      buildInputs: playable ? builtInputs : null,
+      // Every batch item stays in the pool: skipped clips can be added back
+      // (Flow C) and a music re-snap can re-select slots (Flow G, M8).
       previewMedia: playable
-        ? usable
-            .filter((item) => project.mediaIds.includes(item.id))
-            .map((item) => ({ id: item.id, kind: item.kind, opfsPath: item.opfsPath }))
+        ? usable.map((item) => ({ id: item.id, kind: item.kind, opfsPath: item.opfsPath }))
         : null,
       screen: playable ? "editor" : "home",
       // A fresh batch is a fresh project: no music carries over (M5).
@@ -320,6 +485,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     activeRunner?.cancel();
   },
 
+  cancelBuilding: () => {
+    buildCancel = true;
+  },
+
   clearImportResult: () => set({ importResult: null }),
 
   uploadMusic: async (file) => {
@@ -338,15 +507,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
 
       // Attach to the project the moment the file is safely stored, then
-      // find beats with visible progress and Cancel (Stage 07, Flow G).
+      // find beats with visible progress and Cancel (Stage 07, Flow G). The
+      // M7 re-snap keeps the edit consistent while they are searched: the
+      // track is attached under the default tempo grid until its beats land.
       set((state) => ({
         musicTrack: item,
         beatMap: null,
         musicPhase: "analyzing" as const,
         musicFraction: 0,
-        activeProject: state.activeProject
-          ? { ...state.activeProject, music: { mediaId: item.id, offset: 0 } }
-          : state.activeProject,
+        activeProject: resnapProject(state, null, { mediaId: item.id, offset: 0 }),
       }));
 
       const beatMap = await runner.run(
@@ -355,25 +524,35 @@ export const useAppStore = create<AppState>((set, get) => ({
       );
       await putBeatMap(beatMap); // cached per media id (Stage 07/08)
 
-      // Drop the result if the track was replaced or removed meanwhile.
+      // Drop the result if the track was replaced or removed meanwhile; with
+      // it, the edit re-snaps to the track's beats (M7 Flow G: beats found →
+      // cuts land on them, mix/text/name untouched).
       set((state) =>
         state.musicTrack?.id === item.id
-          ? { beatMap, musicPhase: "idle" as const, musicFraction: 1 }
+          ? {
+              beatMap,
+              musicPhase: "idle" as const,
+              musicFraction: 1,
+              activeProject: resnapProject(state, beatMap, { mediaId: item.id, offset: 0 }),
+            }
           : { musicPhase: "idle" as const, musicFraction: 0 },
       );
     } catch (error) {
       if (token.cancelled) {
-        // The user asked to stop: the track detaches entirely (Stage 07).
+        // The user asked to stop: the track detaches entirely (Stage 07),
+        // and the edit re-snaps back to the default tempo grid (M7).
         set((state) => ({
           musicTrack: null,
           beatMap: null,
           musicPhase: "idle" as const,
           musicFraction: 0,
-          activeProject: withoutMusic(state.activeProject),
+          activeProject: resnapProject(state, null),
         }));
         return;
       }
       // Flow J: the track stays attached without beats; the drawer toasts.
+      // The attach step already put the edit on the default grid, so the
+      // project and beatMap state agree — nothing to re-snap here.
       set({ musicPhase: "idle", musicFraction: 0 });
       throw error;
     } finally {
@@ -391,12 +570,14 @@ export const useAppStore = create<AppState>((set, get) => ({
   removeMusic: () => {
     musicToken?.cancel();
     musicRunner?.cancel();
+    // Detaching the track also drops its beat grid: the edit re-snaps to
+    // the default tempo (M7 Flow G), keeping mix/text/name.
     set((state) => ({
       musicTrack: null,
       beatMap: null,
       musicPhase: "idle",
       musicFraction: 0,
-      activeProject: withoutMusic(state.activeProject),
+      activeProject: resnapProject(state, null),
     }));
   },
 

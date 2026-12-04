@@ -4,13 +4,14 @@
  * are not registered resolve to null and callers fall back to the base value
  * instead of failing silently mid-frame.
  */
-import { cameraNone, cameraPushIn, type CameraPreset } from "./camera";
+import { cameraNone, cameraPullOut, cameraPushIn, type CameraPreset } from "./camera";
 import { transitionCut, transitionFade, type TransitionPreset } from "./transitions";
-import { speedNormal, type SpeedPreset } from "./speed";
+import { speedFast, speedNormal, speedSlow, type SpeedPreset } from "./speed";
 
 const camera: Record<string, CameraPreset> = {
   none: cameraNone,
   "push-in": cameraPushIn,
+  "pull-out": cameraPullOut,
 };
 
 const transition: Record<string, TransitionPreset> = {
@@ -20,6 +21,8 @@ const transition: Record<string, TransitionPreset> = {
 
 const speed: Record<string, SpeedPreset> = {
   normal: speedNormal,
+  slow: speedSlow,
+  fast: speedFast,
 };
 
 export function resolveCamera(id: string): CameraPreset | null {

@@ -147,7 +147,42 @@ describe("config: values from the brief", () => {
     expect(config.sample.videoSliceSec).toBeLessThanOrEqual(config.holds.video.max);
   });
 
-  it("preset fallbacks: push-in to 1.12, fade over 0.5 s (M2, Stage 07/10)", () => {
-    expect(config.presets).toEqual({ pushInZoom: 1.12, fadeSec: 0.5 });
+  it("preset fallbacks: zooms 1.12, fade 0.5 s, slow 0.8, fast 1.6 (M2/M7, Stage 07/10)", () => {
+    expect(config.presets).toEqual({
+      pushInZoom: 1.12,
+      pullOutZoom: 1.12,
+      fadeSec: 0.5,
+      slowRate: 0.8,
+      fastRate: 1.6,
+    });
+    // the speed curves stay inside a sane range (Stage 07: stretch is slower, montage faster)
+    expect(config.presets.slowRate).toBeLessThan(1);
+    expect(config.presets.fastRate).toBeGreaterThan(1);
+  });
+
+  it("engine v1 building: seed 1, 1% fill tolerance, beat/drop weights, step hold (M7, Stage 07)", () => {
+    expect(config.build).toEqual({
+      defaultSeed: 1,
+      fillTolerance: 0.01,
+      beatWeight: 1.5,
+      dropWeight: 2,
+      minStepMs: 150,
+    });
+    expect(config.build.dropWeight).toBeGreaterThan(config.build.beatWeight);
+    // each named building step is on screen long enough to be read (Flow A step 5)
+    expect(config.build.minStepMs).toBeGreaterThan(0);
+  });
+
+  it("energetic style: 1–2 beats a slot, one beat on drops, 30% heavy cap (M7, Stage 07)", () => {
+    expect(config.styles.energetic).toEqual({
+      beatsPerSlotMin: 1,
+      beatsPerSlotMax: 2,
+      beatsPerSlotOnDrop: 1,
+      maxHeavyEffectRatio: 0.3,
+    });
+    expect(config.styles.energetic.beatsPerSlotMin).toBeLessThanOrEqual(
+      config.styles.energetic.beatsPerSlotMax,
+    );
+    expect(config.defaultBpm.energetic).toBe(120); // no music: default tempo grid
   });
 });

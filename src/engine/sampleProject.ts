@@ -2,10 +2,13 @@
  * Hand-written sample project (M2, Stage 13: "a hand-written Project JSON
  * plays with sound"). A fixed, deterministic edit of whatever the user just
  * imported — videos interleaved with photos so the very first frame already
- * has sound — standing in until the real builder arrives (M7). Since M4 each
- * video starts at its analysed best window (FR-9), falling back to the head
- * slice when there is no analysis. Pure: no DOM, same input and clock always
- * give the identical Project (Stage 15).
+ * has sound. Since M4 each video starts at its analysed best window (FR-9),
+ * falling back to the head slice when there is no analysis. Pure: no DOM,
+ * same input and clock always give the identical Project (Stage 15).
+ *
+ * M7: retired from the import path — batches are built by Engine v1
+ * (engine/build.ts) — and kept as the M2 fixture the sample-project tests
+ * still pin (Stage 13 M2 done-when stays green).
  */
 import { config } from "@/config";
 import type { MediaAnalysis, Project, Slot } from "./types";

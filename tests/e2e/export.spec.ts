@@ -12,12 +12,17 @@ import { confirmLength, fixtureFiles } from "./fixtures";
 
 async function openEditor(page: import("@playwright/test").Page): Promise<void> {
   const fixtures = fixtureFiles();
+  // M7: 6 files build a ~18 s auto edit — the export renders a full-length
+  // timeline, so a 20-file batch (60 s) would triple the test for no gain.
+  const photos = fixtures.all.filter((file) => file.endsWith(".png")).slice(0, 2);
+  const videos = fixtures.all.filter((file) => file.endsWith(".webm")).slice(0, 4);
+  const files = [...photos, ...videos];
   await page.goto("/");
-  await page.locator('input[type="file"]').setInputFiles(fixtures.all);
-  await expect(page.getByText("20 selected")).toBeVisible();
+  await page.locator('input[type="file"]').setInputFiles(files);
+  await expect(page.getByText("6 selected")).toBeVisible();
   await page.getByRole("button", { name: "Add", exact: true }).click();
   await confirmLength(page); // M6: Build on the length sheet continues the batch
-  await expect(page.getByText("20 items imported", { exact: true })).toBeVisible({
+  await expect(page.getByText("6 items imported", { exact: true })).toBeVisible({
     timeout: 60_000,
   });
   await expect(page.getByRole("button", { name: "Play" })).toBeVisible();
