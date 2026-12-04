@@ -2,6 +2,92 @@
 
 All notable changes to O Studio, newest first. Format follows Keep a Changelog loosely.
 
+## [0.11.0] — 2026-12-04 — M10 Sound: one mix for preview and export
+
+### Added
+
+- Sound drawer (Stage 06 tool row / Stage 07 "Sound behavior"): the Balance slider
+  (FR-21, 0–100 shown, stored 0–1 in `MixSettings.balance`; the thumb tracks the
+  pointer live and one history entry is spent on release — a commit that changes
+  nothing spends none), the auto-ducking switch (FR-20) and the double-tick
+  "No original sound" toggle (FR-22, `aria-pressed`, `CheckCheck` icon). Layout
+  follows the reference's dark bottom sheet with our own tokens and wording; every
+  change is one `setMix` store action. Unlike the M8 action drawers the sheet STAYS
+  OPEN after a change (flagged call) and closes only via its X.
+  (`src/ui/components/SoundDrawer.tsx`, `src/store/appStore.ts`.)
+- Shared sound core behind the done-when "preview and export sound the same":
+  `src/audio/mix.ts` holds every decision — `balanceGains` (equal-power cos/sin with
+  exact endpoints), `speechSpans` (source→project through trim and rate, sorted and
+  merged across slot boundaries), `duckSpansFor` (the switch gates in one place),
+  `scheduleDuck` (the single `AudioParam` scheduler both paths call) and `sfxEvents`
+  (each slot's effect at its transition time). `src/audio/previewGraph.ts` and
+  `src/audio/offlineMix.ts` both consume it, fed by one `loadSoundExtras()` cache, so
+  preview and export decide sound from identical inputs; the active-clip-only rule
+  (Stage 07) stays in both.
+  (`src/render/previewPlayer.ts` `startBed`, `src/store/exportStore.ts`.)
+- Transition sound effects (FR-23): synthesized at runtime by `src/audio/synth.ts` —
+  seeded mulberry32 DSP producing whoosh 0.5 s / hit 0.25 s / riser 0.9 s /
+  impact 0.7 s, normalised to a 0.9 peak — instead of `public/` WAVs, so the
+  no-network rule and the offline export's byte-need both hold (flagged call).
+  Energetic pairs cut→hit.wav / fade→whoosh.wav, cinematic cut→impact.wav /
+  fade→riser.wav (taste pairing flagged); the style map re-derives `slot.sfx` on
+  every transition change via `withPreset`, and effects schedule on the preview
+  context timeline and in the offline mix at the same event times
+  (`config.sound.sfxGain`).
+- Music waveform row (Stage 06 screen 5: "a music waveform row when music exists"):
+  the attached track's peaks drawn against timeline x under the ruler as one
+  memoised SVG path the ticking playhead never rebuilds, rendering only when the
+  beat map belongs to the attached track. Peaks are max-pooled at
+  `config.sound.peaksPerSec` (25/s, the beat curve's grid) by
+  `src/analysis/peaks.ts` inside the beat worker and ride `BeatMap.peaks`, so
+  `MediaAnalysis.peaks` stays unused (flagged Stage 08 deviation; Flow J has no
+  beat map, hence no row).
+  (`src/ui/components/Timeline.tsx`, `src/analysis/peaks.ts`.)
+- Sound defaults (`config.sound`): attaching a track starts Balance at 0.5 and
+  detaching resets it to 0 (flagged), auto-ducking and the double tick start off,
+  24 px row height. Preview schedules the bed and effects at every play/seek and
+  stops them on pause/end; export loads the same extras before mixing
+  (`src/store/exportStore.ts`).
+
+### Tests
+
+- New `tests/mix.test.ts` (15) — balance endpoints exactly 0/1 with equal-power
+  midpoint and mute gating, speech mapping through trim and rate with clamping,
+  sorting and cross-slot merging, the duck gate, `scheduleDuck` against a recording
+  AudioParam (anchoring, seek-into-speech, overlapping spans skipping the
+  out-of-order release, past-the-end clamping), SFX placement, and every style's
+  sfx map pointing at `SFX_FILES`. New `tests/synth.test.ts` (5) — documented
+  lengths, bit-identical rerenders, finite in-range non-silent PCM at the 0.9 peak,
+  rate scaling, unknown-file refusal. New `tests/peaks.test.ts` (4) — bucket
+  pooling across channels, silence for gaps, chunk-boundary equivalence, invalid
+  input refusal. Extended: `config.test.ts` (sound block), `slotEdit.test.ts`
+  (`withPreset` sfx derivation), `shuffle.test.ts` (cinematic's risers/impacts).
+  **207 unit, all passing.**
+- New e2e `tests/e2e/sound.spec.ts` (2): the drawer's switch, slider and double
+  tick each undo/redo as one step through the real close→undo→reopen cycle (the
+  modal backdrop covers the undo pair), and the waveform row appearing after a
+  120-BPM track uploads with a drawn SVG path. **28 e2e, all passing** — the M10
+  done-when line: preview and export share `mix.ts`'s functions, scheduler and
+  gains.
+
+### Notes
+
+- Verification: lint clean, `tsc -b` clean, **207/207 unit** (20 files), build OK
+  (precache 32 entries, 2373 KiB), **e2e 28/28** (~3.3 min). Screenshots:
+  `Temp/opencode/shots/m10-sound-drawer.png` (controls at defaults),
+  `m10-waveform-row.png` (row under the ruler), `m10-sound-drawer-with-music.png`
+  (Balance reading Music 50% after attach).
+- Flagged M10 calls for owner sign-off: SFX are synthesized in `src/audio/synth.ts`
+  rather than `public/` WAVs (offline + no-network rules); equal-power balance curve
+  with exact endpoints; Balance jumps to 0.5 on attach / 0 on detach; the
+  cut/fade→hit/whoosh vs impact/riser taste pairing; peaks live on `BeatMap.peaks`
+  (one IndexedDB record per mediaId), so Flow J shows no waveform row; the Sound
+  drawer stays open and its backdrop covers the undo/redo pair (undo happens after
+  closing, as the e2e mirrors); the active-clip-only rule kept in both paths;
+  ducking defaults off; music offset reads as trim-in; the music bed does not loop;
+  SFX now reach photo-only exports too. Carried from M6–M9: settings gear,
+  deploy target, M11 draft cards.
+
 ## [0.10.0] — 2026-12-04 — M9 Timeline, trim, slot panel
 
 ### Added
