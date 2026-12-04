@@ -2,6 +2,82 @@
 
 All notable changes to O Studio, newest first. Format follows Keep a Changelog loosely.
 
+## [0.9.0] — 2026-12-04 — M8 Shuffle, locks, order toggle, second style
+
+### Added
+
+- Shuffle drawer (Stage 05 Flow D / Stage 06 screen 6; no reference screenshot exists —
+  brief spec in the established dark-sheet look): big Shuffle, the Keep order / Random
+  order toggle (FR-18, defaults to capture order), Lock all / Unlock all (FR-19) with an
+  "N of M clips locked" count line, and — everything locked — the note plus the FR-19
+  toast "Everything is locked. Unlock a clip to shuffle" while shuffle does nothing.
+  (`src/ui/components/ShuffleDrawer.tsx`.)
+- Style drawer (Flow F): Energetic and Cinematic cards with Stage 07 one-liners, the
+  selection reading `Project.style`; a pick rebuilds the unlocked slots. Both drawers
+  close after an action so the rebuilt edit is watched.
+  (`src/ui/components/StyleDrawer.tsx`.)
+- Second style `cinematic` in `src/engine/styles.ts` + `listStyles()`: 70 BPM grid
+  (`defaultBpm.cinematic`), cuts every 4 beats, `[normal, slow]` speed (slow motion),
+  `[none, push-in, pull-out]` camera, `[cut, fade]` — renderable ids only; effects, sfx
+  and look stay empty until their milestones.
+- Engine shuffle inside the same pure builder (Stage 07 "Shuffle", FR-15..19):
+  `BuildInputs.keepOrder` / `locks` (new `LockedSlot`: clip + trim + duration + speed, by
+  slot index) / `shuffleWindows`. Without locks and with capture order kept, the M7 walk
+  runs unchanged; otherwise a seeded remap pass pins locked slots verbatim (fill never
+  extends them; pins are absolute, surviving a walk that stopped earlier) and permutes
+  the unlocked clips among themselves — locked positions hold (FR-18). With
+  `shuffleWindows`, each unlocked slot re-picks its window from the stored analysis
+  alternatives with the seed (Stage 07: alternatives exist for shuffle).
+  `Project.keepOrder` carries the toggle; one shuffle = one `buildProject` call with a
+  new seed.
+- Style-aware drop gate: a drop pulls the cut to itself only when the style's on-drop
+  pacing is shorter than its slowest pacing (energetic 1 < 2 → yes; cinematic's steady
+  4-beat cut is never pulled short — Stage 07 "cuts every 4 beats").
+- Undo/redo (Stage 06 "Undo and redo near the controls", Stage 09 step 7: one store
+  action → one history entry): `history`/`future` stacks of `{project, buildInputs}`
+  pushed by shuffle, style change and lock toggles (`withHistory` clears redo, capped at
+  `config.history.limit = 50`), restored on undo/redo so seed, style and order come back
+  coherently. The Keep/Random toggle is a setting the next shuffle reads — not a history
+  entry. Undo/Redo buttons sit left of Play in the editor's control row.
+- Store actions `shuffle()` (returns false, spends no history entry, when every slot is
+  locked), `setStyle`, `setKeepOrder`, `setLockedAll`, `undo`, `redo`; music re-snaps now
+  pass the project's locks and order through the rebuild; a fresh import starts a fresh
+  history.
+- Config: `styles.cinematic` (4/4/4, heavy cap 0.2) and `history.limit: 50` (DEFAULT).
+
+### Tests
+
+- New `tests/shuffle.test.ts` (14) — done-when: a fully locked edit's clip, trim and
+  duration survive **100 shuffles** (Stage 15); partial locks hold their positions under
+  random order across 5 seeds while the clip multiset stays stable and no seed reproduces
+  capture order; Flow F style change re-pins locks; same inputs/locks/seed → identical
+  project; keep order: clip sequence stable across 9 seeds while looks and windows
+  re-roll; random order permutes the same set; cinematic: registry data, 70 BPM grid,
+  slower pacing than energetic, the drop-gate pair (energetic cuts at the drop, cinematic
+  keeps 4 beats), determinism.
+- `tests/config.test.ts` gained cinematic + history; new e2e `tests/e2e/shuffle.spec.ts`
+  (3): Flow D drawer + toggle + Lock all + FR-19 (the sentence on screen twice: the
+  drawer's note plus the toast the tap produced); **one shuffle spends exactly one undo
+  step** (undo/redo disabled-state machine) plus redo; Flow F picks Cinematic, reopening
+  reads it back from the project, one undo restores Energetic. **151 unit, all passing.**
+
+### Notes
+
+- Verification: lint clean, **151/151 unit**, build OK, **e2e 16/16**; drawers captured
+  at 414×896 (`Temp/opencode/shots/15-style-drawer.png`, `15-shuffle-drawer.png`,
+  `15-shuffle-locked.png`).
+- Flagged M8 calls: a locked slot also keeps its speed preset — the brief allows only a
+  duration-preserving speed change, and pinned trim + pinned duration already fix the
+  rate, so keeping it is stricter, never wrong; locks are positional and absolute (an
+  out-of-range pin survives a shorter walk; if a music re-snap changes the slot count,
+  out-of-range pins are dropped, and the base walk's slot count can wobble ±1 between
+  seeds); lock toggles push history (the brief lists "lock" as an edit) but the
+  Keep/Random toggle does not; `shuffle()`/`setStyle()` no-op silently when
+  `buildInputs` is null (unreachable in M8 flows); locking changes project identity, so
+  the preview re-attaches behind the open drawer (harmless; M9's timeline may revisit);
+  the drop-gate and locked-fill changes touch M7 code — energetic behavior unchanged
+  (M7's 20 tests still green).
+
 ## [0.8.0] — 2026-12-04 — M7 Engine v1: deterministic builder
 
 ### Added

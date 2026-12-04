@@ -185,4 +185,23 @@ describe("config: values from the brief", () => {
     );
     expect(config.defaultBpm.energetic).toBe(120); // no music: default tempo grid
   });
+
+  it("cinematic style: 4-beat cuts, 70 BPM, 20% heavy cap (M8, Stage 07)", () => {
+    expect(config.styles.cinematic).toEqual({
+      beatsPerSlotMin: 4,
+      beatsPerSlotMax: 4,
+      beatsPerSlotOnDrop: 4,
+      maxHeavyEffectRatio: 0.2,
+    });
+    expect(config.defaultBpm.cinematic).toBe(70); // no music: default tempo grid
+    // a drop never pulls the steady 4-beat cut shorter than the slowest pace
+    expect(config.styles.cinematic.beatsPerSlotOnDrop).toBe(
+      config.styles.cinematic.beatsPerSlotMax,
+    );
+  });
+
+  it("undo history is capped (M8, one shuffle is one step)", () => {
+    expect(config.history.limit).toBeGreaterThan(0);
+    expect(Number.isInteger(config.history.limit)).toBe(true);
+  });
 });

@@ -1,15 +1,15 @@
 /**
- * Style registry (M7, Stage 07 "Style examples" + Stage 10: "styles
- * reference [presets] by id"). Pure data: the one complete style Engine v1
- * ships with, assembled from config's numbers (Stage 16 tunes those).
+ * Style registry (M7+M8, Stage 07 "Style examples" + Stage 10: "styles
+ * reference [presets] by id"). Pure data: the styles Engine v1 ships, with
+ * the pacing numbers from config (Stage 16 tunes those).
  *
- * Only preset ids the renderer supports may appear in `allowed` — Stage 07's
- * full energetic look (snap zoom, flash and whip-pan transitions, glitch and
- * camera shake, whoosh and hit) grows in as those milestones land; effects,
- * sfx and look are empty until then. The selection rules over them (weighted
- * placement of heavy effects on beats and drops, the heavy-effect cap, the
- * transition->sfx map) are implemented anyway and proved against a synthetic
- * style in tests/build.test.ts.
+ * Only preset ids the renderer supports may appear in `allowed` — the full
+ * looks (snap zoom, flash and whip-pan transitions, glitch and camera shake,
+ * film grain and vignette, whoosh and risers) grow in as those milestones
+ * land; effects, sfx and look are empty until then. The selection rules over
+ * them (weighted placement of heavy effects on beats and drops, the
+ * heavy-effect cap, the transition->sfx map) are implemented anyway and
+ * proved against a synthetic style in tests/build.test.ts.
  */
 import { config } from "@/config";
 import type { StylePreset } from "./types";
@@ -36,9 +36,42 @@ const energetic: StylePreset = {
   heavyEffectIds: [],
 };
 
+/**
+ * Second style (M8, Stage 07 "Cinematic"): cuts every 4 beats at 70 BPM,
+ * slow push-ins and slow motion on the strongest moments. Fade is the only
+ * transition the renderer ships beyond cut today, so the list stays
+ * renderable — dip, film grain, vignette, halation and the warm grade join
+ * with their milestones.
+ */
+const cinematic: StylePreset = {
+  id: "cinematic",
+  label: "Cinematic",
+  defaultBpm: config.defaultBpm.cinematic, // no music: 70 BPM grid (Stage 07)
+  beatsPerSlot: {
+    normal: [config.styles.cinematic.beatsPerSlotMin, config.styles.cinematic.beatsPerSlotMax],
+    onDrop: config.styles.cinematic.beatsPerSlotOnDrop,
+  },
+  allowed: {
+    camera: [{ id: "none" }, { id: "push-in" }, { id: "pull-out" }], // slow push-ins
+    effects: [], // film grain / vignette / halation arrive with the look milestone
+    transitions: [{ id: "cut" }, { id: "fade" }], // dip transitions with it
+    speed: [{ id: "normal" }, { id: "slow" }], // slow motion on strong moments
+    sfx: {}, // soft risers / impacts with the sound milestone (M10)
+  },
+  look: [], // warm grade, grain and vignette render with the look presets
+  maxHeavyEffectRatio: config.styles.cinematic.maxHeavyEffectRatio,
+  heavyEffectIds: [],
+};
+
 const styles: Record<string, StylePreset> = {
   energetic,
+  cinematic,
 };
+
+/** Every style the Style drawer offers (M8 Flow F), in display order. */
+export function listStyles(): StylePreset[] {
+  return Object.values(styles);
+}
 
 /** Look up a style; unknown ids fall back to the default (Stage 10). */
 export function getStyle(id: string): StylePreset {

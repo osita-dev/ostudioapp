@@ -1,12 +1,14 @@
 /**
- * App store (M1–M7): screen navigation, the pending selection from the
+ * App store (M1–M8): screen navigation, the pending selection from the
  * picker, import progress, the post-import analysis phase (FR-9), the M6
  * length sheet (Flow A step 4, FR-10: it opens while analysis runs), the M7
  * building screen (Flow A step 5: the real Engine v1 builder behind the four
- * named steps, with Cancel), and the music upload with its beat search (M5,
- * Stage 05 Flow G — M7 re-snaps the edit to the beats it finds). Store
- * actions are the only way the UI drives imports, analysis, the length
- * choice, building and music (Stage 09 step 5, Stage 12 layering).
+ * named steps, with Cancel), the music upload with its beat search (M5,
+ * Stage 05 Flow G — M7 re-snaps the edit to the beats it finds), and the M8
+ * edits: shuffle, locks, the order toggle, style changes and undo/redo
+ * (Flow D/F, Stage 09 step 7: one action, one history entry). Store actions
+ * are the only way the UI drives imports, analysis, the length choice,
+ * building, music and edits (Stage 09 step 5, Stage 12 layering).
  */
 import { create } from "zustand";
 import { nanoid } from "nanoid";
@@ -25,6 +27,7 @@ import {
   type BeatGrid,
   type BuildInputs,
   type BuildMediaInput,
+  type LockedSlot,
 } from "@/engine/build";
 import { DEFAULT_STYLE_ID, getStyle } from "@/engine/styles";
 import type { AnalysisWindow, BeatMap, MediaAnalysis, Project } from "@/engine/types";
@@ -86,6 +89,16 @@ export interface BuildingProgress {
 /** M5 music upload phases (Stage 07: analysis shows progress and Cancel). */
 export type MusicPhase = "idle" | "importing" | "analyzing";
 
+/**
+ * One undo step (M8): the project snapshot plus the build inputs it belongs
+ * to, so undo restores seed, style and order coherently (Stage 07: "One
+ * shuffle is one undo step").
+ */
+export interface HistoryEntry {
+  project: Project;
+  buildInputs: BuildInputs | null;
+}
+
 interface AppState {
   screen: Screen;
   /** Picker tab (All / Video / Photo), kept so it survives re-renders. */
@@ -113,6 +126,10 @@ interface AppState {
   building: BuildingProgress | null;
   /** M7: what the active project was built from — Flow G re-snaps against it. */
   buildInputs: BuildInputs | null;
+  /** M8: undo stack, newest last — one entry per project-changing action. */
+  history: HistoryEntry[];
+  /** M8: redo stack; a new action clears it. */
+  future: HistoryEntry[];
 
   setScreen(screen: Screen): void;
   setPickerTab(tab: PickerTab): void;
@@ -135,6 +152,22 @@ interface AppState {
   openLengthSheet(items: FittingItem[]): Promise<LengthChoice>;
   /** M6: Build — closes the sheet and hands the choice to the waiting import batch. */
   confirmLength(choice: LengthChoice): void;
+  /**
+   * M8 Flow D (FR-15/16/19): re-run the engine with a new seed for the
+   * unlocked slots. Returns false without a history entry when every slot is
+   * locked — the drawer says so instead of shuffling.
+   */
+  shuffle(): boolean;
+  /** M8 Flow F: rebuild the unlocked slots with `styleId`'s presets. */
+  setStyle(styleId: string): void;
+  /** M8 FR-18: the Keep order / Random order toggle the next shuffle uses. */
+  setKeepOrder(keepOrder: boolean): void;
+  /** M8 FR-19: Lock all / Unlock all — one action, one history entry. */
+  setLockedAll(locked: boolean): void;
+  /** M8: step back exactly one action (Stage 07: one shuffle is one step). */
+  undo(): void;
+  /** M8: step forward again after an undo. */
+  redo(): void;
 }
 
 /**
@@ -180,6 +213,63 @@ function withoutMusic(project: Project | null): Project | null {
 }
 
 /**
+ * What a lock pins, by slot index (M8 FR-16/17): derived from the project
+ * itself, so locks travel with the edit through shuffle, style changes and
+ * music re-snaps. Clip, trimmed part and duration — nothing else.
+ */
+function locksFrom(project: Project): Map<number, LockedSlot> {
+  const locks = new Map<number, LockedSlot>();
+  project.slots.forEach((slot, index) => {
+    if (slot.locked) {
+      locks.set(index, {
+        mediaId: slot.mediaId,
+        sourceIn: slot.sourceIn,
+        sourceOut: slot.sourceOut,
+        duration: slot.duration,
+        speed: slot.speed,
+      });
+    }
+  });
+  return locks;
+}
+
+/**
+ * A rebuilt edit (M8 shuffle / style change) keeps what the user owns: mix,
+ * text, name and the attached track — the engine step re-rolls everything
+ * else (Stage 09 step 7: the action reruns the engine for its slots).
+ */
+function carryOver(rebuilt: Project, active: Project): Project {
+  return {
+    ...rebuilt,
+    mix: active.mix,
+    text: active.text,
+    name: active.name,
+    ...(active.music ? { music: active.music } : {}),
+  };
+}
+
+/**
+ * M8 undo (Stage 07: "One shuffle is one undo step"; Stage 09 step 7: one
+ * store action produces one history entry): a snapshot of the project and
+ * its build inputs before the action, newest last. A new action clears the
+ * redo branch — history moves forward, not sideways. Capped by
+ * config.history.limit (oldest dropped first).
+ */
+function withHistory(state: {
+  history: HistoryEntry[];
+  future: HistoryEntry[];
+  activeProject: Project | null;
+  buildInputs: BuildInputs | null;
+}): Pick<AppState, "history" | "future"> {
+  if (!state.activeProject) return { history: state.history, future: state.future };
+  const entry: HistoryEntry = { project: state.activeProject, buildInputs: state.buildInputs };
+  return {
+    history: [...state.history, entry].slice(-config.history.limit),
+    future: [],
+  };
+}
+
+/**
  * M7 Flow G: rebuild the edit from the batch's inputs against `beatMap` (or
  * the default tempo grid when it is null), keeping the user's mix, text and
  * name — "beats are found, the edit re-snaps to them" (Stage 05 Flow G).
@@ -196,7 +286,13 @@ function resnapProject(
   if (!buildInputs) {
     return music ? { ...activeProject, music } : withoutMusic(activeProject);
   }
-  const rebuilt = buildProject({ ...buildInputs, beatMap });
+  const rebuilt = buildProject({
+    ...buildInputs,
+    beatMap,
+    // M8: the re-snap keeps locked slots pinned and the order toggle (FR-16).
+    locks: locksFrom(activeProject),
+    keepOrder: activeProject.keepOrder,
+  });
   const merged = {
     ...rebuilt,
     mix: activeProject.mix,
@@ -222,6 +318,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   lengthSheet: null,
   building: null,
   buildInputs: null,
+  history: [],
+  future: [],
 
   setScreen: (screen) => set({ screen }),
   setPickerTab: (pickerTab) => set({ pickerTab }),
@@ -461,6 +559,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       pending: [],
       activeProject: playable ? project : null,
       buildInputs: playable ? builtInputs : null,
+      // A fresh batch starts a fresh undo history (M8).
+      history: [],
+      future: [],
       // Every batch item stays in the pool: skipped clips can be added back
       // (Flow C) and a music re-snap can re-select slots (Flow G, M8).
       previewMedia: playable
@@ -596,5 +697,96 @@ export const useAppStore = create<AppState>((set, get) => ({
     lengthResolve = null;
     lengthPromise = null;
     resolve?.(choice);
+  },
+
+  shuffle: () => {
+    const { activeProject, buildInputs, beatMap } = get();
+    if (!activeProject || !buildInputs || activeProject.slots.length === 0) return false;
+    // FR-19: everything locked — the drawer says so instead of shuffling,
+    // and no history entry is spent (Stage 07: only a shuffle is a step).
+    if (activeProject.slots.every((slot) => slot.locked)) return false;
+
+    const seed = Math.floor(Math.random() * 0x7fffffff);
+    const rebuilt = buildProject({
+      ...buildInputs,
+      beatMap,
+      seed,
+      locks: locksFrom(activeProject),
+      keepOrder: activeProject.keepOrder,
+      // Stage 07: the new seed picks the windows from the stored alternatives.
+      shuffleWindows: true,
+    });
+    set((state) => ({
+      ...withHistory(state),
+      activeProject: carryOver(rebuilt, activeProject),
+      buildInputs: { ...buildInputs, seed, keepOrder: activeProject.keepOrder, shuffleWindows: true },
+    }));
+    return true;
+  },
+
+  setStyle: (styleId) => {
+    const { activeProject, buildInputs, beatMap } = get();
+    if (!activeProject || !buildInputs || activeProject.style === styleId) return;
+    // Flow F: the engine rebuilds the unlocked slots with the new style.
+    const rebuilt = buildProject({
+      ...buildInputs,
+      styleId,
+      beatMap,
+      locks: locksFrom(activeProject),
+      keepOrder: activeProject.keepOrder,
+    });
+    set((state) => ({
+      ...withHistory(state),
+      activeProject: carryOver(rebuilt, activeProject),
+      buildInputs: { ...buildInputs, styleId },
+    }));
+  },
+
+  setKeepOrder: (keepOrder) => {
+    const { activeProject, buildInputs } = get();
+    if (!activeProject || activeProject.keepOrder === keepOrder) return;
+    // FR-18: a setting the next shuffle reads — not an edit, so no undo step.
+    set({
+      activeProject: { ...activeProject, keepOrder },
+      buildInputs: buildInputs ? { ...buildInputs, keepOrder } : buildInputs,
+    });
+  },
+
+  setLockedAll: (locked) => {
+    const { activeProject } = get();
+    if (!activeProject || activeProject.slots.every((slot) => slot.locked === locked)) return;
+    set((state) => ({
+      ...withHistory(state),
+      activeProject: {
+        ...activeProject,
+        slots: activeProject.slots.map((slot) =>
+          slot.locked === locked ? slot : { ...slot, locked },
+        ),
+      },
+    }));
+  },
+
+  undo: () => {
+    const { history, future, activeProject, buildInputs } = get();
+    const entry = history[history.length - 1];
+    if (!entry || !activeProject) return;
+    set({
+      history: history.slice(0, -1),
+      future: [...future, { project: activeProject, buildInputs }].slice(-config.history.limit),
+      activeProject: entry.project,
+      buildInputs: entry.buildInputs,
+    });
+  },
+
+  redo: () => {
+    const { history, future, activeProject, buildInputs } = get();
+    const entry = future[future.length - 1];
+    if (!entry || !activeProject) return;
+    set({
+      future: future.slice(0, -1),
+      history: [...history, { project: activeProject, buildInputs }].slice(-config.history.limit),
+      activeProject: entry.project,
+      buildInputs: entry.buildInputs,
+    });
   },
 }));

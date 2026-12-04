@@ -248,10 +248,13 @@ export const config = {
   },
 
   /**
-   * Style registry (M7, Stage 07 "Style examples" + Stage 08 StylePreset).
+   * Style registry (M7/M8, Stage 07 "Style examples" + Stage 08 StylePreset).
    * Only numbers live here; the preset ids they govern stay in
    * `engine/styles.ts`. Energetic: fast cuts every 1–2 beats, every beat on
-   * drops, heavy effects capped to a fraction of slots (DEFAULT).
+   * drops, heavy effects capped to a fraction of slots (DEFAULT). Cinematic:
+   * cuts every 4 beats at 70 BPM (defaultBpm.cinematic), on-drop pacing
+   * equal to the normal one, so a drop never pulls the steady 4-beat cut
+   * short (DEFAULT, tuned in Stage 16).
    */
   styles: {
     energetic: {
@@ -260,6 +263,23 @@ export const config = {
       beatsPerSlotOnDrop: 1,
       maxHeavyEffectRatio: 0.3,
     },
+    cinematic: {
+      beatsPerSlotMin: 4,
+      beatsPerSlotMax: 4,
+      beatsPerSlotOnDrop: 4,
+      maxHeavyEffectRatio: 0.2,
+    },
+  },
+
+  /**
+   * Undo history (M8, Stage 07 "One shuffle is one undo step" + Stage 05
+   * Flow E: "Undo and redo are always available"). Each project-changing
+   * action pushes one entry; the stack is capped at `limit` entries, oldest
+   * dropped first (DEFAULT 50 — enough for a session, bounded memory on a
+   * mid-range phone; Stage 16 tunes).
+   */
+  history: {
+    limit: 50,
   },
 
   /**

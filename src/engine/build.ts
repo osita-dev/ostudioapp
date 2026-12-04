@@ -13,10 +13,14 @@
  * Building screen's named steps: "finding best parts" (findBestParts) and
  * "finding beats" (makeGrid). `build(inputs)` and `build(inputs, parts)` are
  * identical when `parts` came from those two functions with the same inputs.
+ *
+ * M8 (Stage 07 "Shuffle"): the same builder re-runs with a new seed for
+ * unlocked slots only — `keepOrder`, `locks` and `shuffleWindows` on the
+ * inputs are Flow D's controls (FR-15..19), and one shuffle is one call.
  */
 import { config } from "@/config";
 import { autoSeconds, type LengthChoice } from "./fitting";
-import { createRng, pick, weightedPick } from "./random";
+import { createRng, pick, weightedPick, type Rng } from "./random";
 import { DEFAULT_STYLE_ID, getStyle } from "./styles";
 import type {
   AnalysisWindow,
@@ -62,6 +66,28 @@ export interface BuildInputs {
   seed?: number;
   now?: number;
   projectId?: string;
+  /** M8 FR-18: true keeps capture order; false permutes the unlocked clips with the seed. */
+  keepOrder?: boolean;
+  /** M8 FR-16/17: locked slots by slot index — clip, trim and duration frozen. */
+  locks?: ReadonlyMap<number, LockedSlot>;
+  /**
+   * M8 (Stage 07 "Shuffle"): pick each unlocked slot's window from the stored
+   * analysis alternatives with the seed, instead of cycling them by use.
+   */
+  shuffleWindows?: boolean;
+}
+
+/**
+ * What a lock pins (Stage 08 `Slot.locked`, Stage 07 "A locked slot keeps its
+ * clip, trimmed part and duration"). Effect, transition and camera around it
+ * may still change (FR-17).
+ */
+export interface LockedSlot {
+  mediaId: string;
+  sourceIn: number;
+  sourceOut: number;
+  duration: number;
+  speed: PresetRef;
 }
 
 /** The tempo grid every cut snaps to (Stage 07: "cut points snap to the beat grid"). */
@@ -89,6 +115,10 @@ interface Placement {
   duration: number;
   window: AnalysisWindow | null; // video source part; photos have none
   speed: PresetRef;
+  /** M8: this placement came from a lock pin — its duration never changes. */
+  locked?: boolean;
+  /** M8: pinned source part, written to the slot verbatim. */
+  pinned?: { sourceIn: number; sourceOut: number };
 }
 
 /** Stage 13 M7: "auto" resolves through the same fitting rule the sheet shows. */
@@ -184,74 +214,65 @@ export function buildProject(inputs: BuildInputs, parts?: BuildParts): Project {
     selected = items.filter((item) => kept.has(item.id));
   }
 
+  const ctx: PlaceCtx = {
+    style,
+    grid,
+    rng,
+    fitMode,
+    target,
+    windows,
+    analyses: inputs.analyses,
+    minBeats,
+    maxBeats,
+    shuffleWindows: inputs.shuffleWindows === true,
+  };
+
   // Walk: place items in capture order until another comfortable slot would
   // pass the target. "reuse" keeps cycling items with alternative windows.
-  const placed: Placement[] = [];
-  const instanceCount = new Map<string, number>();
-  let cursor = 0;
-  let pointer = 0;
-  for (;;) {
-    let item: BuildMediaInput;
-    if (pointer < selected.length) {
-      item = selected[pointer] as BuildMediaInput;
-    } else if (fitMode === "reuse" && selected.length > 0) {
-      item = selected[(pointer - selected.length) % selected.length] as BuildMediaInput;
-    } else {
-      break;
+  const base: Placement[] = [];
+  {
+    const instanceCount = new Map<string, number>();
+    let cursor = 0;
+    let pointer = 0;
+    for (;;) {
+      let item: BuildMediaInput;
+      if (pointer < selected.length) {
+        item = selected[pointer] as BuildMediaInput;
+      } else if (fitMode === "reuse" && selected.length > 0) {
+        item = selected[(pointer - selected.length) % selected.length] as BuildMediaInput;
+      } else {
+        break;
+      }
+      const remaining = fitMode === "all" ? Number.POSITIVE_INFINITY : target - cursor;
+      const placement = placeItem(item, cursor, remaining, ctx, instanceCount);
+      if (!placement) break;
+      pointer += 1;
+      base.push(placement);
+      cursor = r6(cursor + placement.duration);
     }
-    const lo = item.kind === "photo" ? config.holds.photo.min : config.holds.video.min;
-    const remaining = fitMode === "all" ? Number.POSITIVE_INFINITY : target - cursor;
-    if (remaining < lo - EPS) break; // the tail step closes this gap
-    pointer += 1;
-
-    const instance = (instanceCount.get(item.id) ?? 0) + 1;
-    instanceCount.set(item.id, instance);
-
-    if (item.kind === "photo") {
-      // Photos hold near their default, snapped to the nearest beat, inside 2..5s.
-      const hi = Math.min(config.holds.photo.max, remaining);
-      const end = snapEnd(grid, cursor, lo, hi, cursor + config.holds.photo.default);
-      placed.push({ item, instance, duration: r6(end - cursor), window: null, speed: { id: "normal" } });
-      cursor = r6(end);
-      continue;
-    }
-
-    // Video: the speed curve first (its rate bounds the slice), then the cut.
-    const window = windowFor(item, instance, inputs.analyses, windows);
-    const span = Math.max(window.end - window.start, EPS);
-    const forcedSlow =
-      fitMode === "stretch" ? style.allowed.speed.find((ref) => ref.id === "slow") : undefined;
-    const speedRef =
-      forcedSlow ??
-      (style.allowed.speed.length > 0 ? pick(rng, style.allowed.speed) : ({ id: "normal" } as PresetRef));
-    const pickedRate = refRate(speedRef);
-    const k =
-      minBeats + Math.floor(rng() * (maxBeats - minBeats + 1)); // seeded beats per slot
-    const hi = Math.min(
-      config.holds.video.max,
-      remaining,
-      Math.max(lo, span / pickedRate), // the slice must cover duration × rate
-    );
-    // Stage 07: cuts every 1–2 beats, every beat on drops — a drop inside the
-    // comfortable window wins, so the cut lands on it.
-    const dropCut = grid.drops.find((d) => d > cursor + lo - EPS && d <= cursor + hi + EPS);
-    const end = snapEnd(grid, cursor, lo, hi, dropCut ?? cursor + k * grid.beatSec);
-    const duration = r6(end - cursor);
-    const rate = r6(Math.min(pickedRate, span / duration)); // short clip → slow down, never run dry
-    placed.push({ item, instance, duration, window, speed: speedRefFor(rate) });
-    cursor = r6(end);
   }
+
+  // M8 (Stage 07 "Shuffle"): a new seed re-runs the steps for unlocked slots
+  // only — locked slots keep their clip, trimmed part and duration (FR-16),
+  // and random order permutes the rest with the seed while locked slots hold
+  // their positions (FR-18). Without locks and with capture order kept (the
+  // first build and the keep-order shuffle), the walk above is final.
+  const locks = inputs.locks ?? new Map<number, LockedSlot>();
+  const keepOrder = inputs.keepOrder ?? true;
+  const placed =
+    locks.size > 0 || !keepOrder ? remapPlacements(base, locks, keepOrder, items, ctx) : base;
 
   // Fill (Stage 07): extend holds beat-by-beat toward the target inside each
   // item's comfortable maximum, then absorb the sub-beat tail into the last
-  // slot (no cut follows it, so the grid holds). Stops short when the footage
+  // slot (no cut follows it, so the grid holds). A locked slot never grows —
+  // the lock pins its duration (FR-16). Stops short when the footage
   // simply cannot fill the target — the length sheet already warned.
   const total = () => placed.reduce((sum, p) => r6(sum + p.duration), 0);
   let deficit = r6(target - total());
   while (deficit >= grid.beatSec - EPS) {
     let extended = false;
     for (const p of placed) {
-      if (headroom(p) >= grid.beatSec - EPS) {
+      if (!p.locked && headroom(p) >= grid.beatSec - EPS) {
         p.duration = r6(p.duration + grid.beatSec);
         deficit = r6(deficit - grid.beatSec);
         extended = true;
@@ -261,12 +282,18 @@ export function buildProject(inputs: BuildInputs, parts?: BuildParts): Project {
     if (!extended) break;
   }
   if (deficit > EPS && placed.length > 0) {
-    const last = placed[placed.length - 1] as Placement;
-    const room = headroom(last);
-    if (room > EPS) {
-      const add = Math.min(room, deficit);
-      last.duration = r6(last.duration + add);
-      deficit = r6(deficit - add);
+    // The tail goes into the last slot with room; locked ones are skipped so
+    // pinned durations hold. With no locks this is the plain last-slot step.
+    for (let i = placed.length - 1; i >= 0; i -= 1) {
+      const p = placed[i] as Placement;
+      if (p.locked) continue;
+      const room = headroom(p);
+      if (room > EPS) {
+        const add = Math.min(room, deficit);
+        p.duration = r6(p.duration + add);
+        deficit = r6(deficit - add);
+      }
+      break;
     }
   }
 
@@ -284,11 +311,14 @@ export function buildProject(inputs: BuildInputs, parts?: BuildParts): Project {
       start,
       duration: p.duration,
       // Photos have no source timeline (Stage 08): 0..0 holds the still frame.
-      sourceIn: p.window ? r6(p.window.start) : 0,
-      sourceOut: p.window
-        ? r6(Math.min(p.window.start + p.duration * refRate(p.speed), p.window.end))
-        : 0,
-      locked: false,
+      // A locked slot's trim is written verbatim (FR-16: it never changes).
+      sourceIn: p.pinned ? r6(p.pinned.sourceIn) : p.window ? r6(p.window.start) : 0,
+      sourceOut: p.pinned
+        ? r6(p.pinned.sourceOut)
+        : p.window
+          ? r6(Math.min(p.window.start + p.duration * refRate(p.speed), p.window.end))
+          : 0,
+      locked: p.locked === true,
       speed: p.speed,
       camera: { id: "none" },
       effect: null,
@@ -374,7 +404,7 @@ export function buildProject(inputs: BuildInputs, parts?: BuildParts): Project {
     style: style.id,
     targetLength: inputs.length.targetLength,
     fitMode,
-    keepOrder: true,
+    keepOrder, // FR-18: the project carries the toggle the next shuffle uses
     mediaIds,
     slots,
     skippedMediaIds,
@@ -385,17 +415,184 @@ export function buildProject(inputs: BuildInputs, parts?: BuildParts): Project {
   };
 }
 
+/** Everything one unlocked placement needs — the walk body's context. */
+interface PlaceCtx {
+  style: StylePreset;
+  grid: BeatGrid;
+  rng: Rng;
+  fitMode: LengthChoice["fitMode"];
+  target: number;
+  windows: ReadonlyMap<string, AnalysisWindow>;
+  analyses: ReadonlyMap<string, MediaAnalysis> | undefined;
+  minBeats: number;
+  maxBeats: number;
+  shuffleWindows: boolean;
+}
+
+/**
+ * One unlocked slot: the Stage 07 walk body, shared by the first build and
+ * the M8 remap pass so both place exactly the same way. Returns null when
+ * another slot would pass the target (the walk stops there).
+ */
+function placeItem(
+  item: BuildMediaInput,
+  cursor: number,
+  remaining: number,
+  ctx: PlaceCtx,
+  instanceCount: Map<string, number>,
+): Placement | null {
+  const { style, grid, rng, fitMode } = ctx;
+  const lo = item.kind === "photo" ? config.holds.photo.min : config.holds.video.min;
+  if (remaining < lo - EPS) return null;
+
+  const instance = (instanceCount.get(item.id) ?? 0) + 1;
+  instanceCount.set(item.id, instance);
+
+  if (item.kind === "photo") {
+    // Photos hold near their default, snapped to the nearest beat, inside 2..5s.
+    const hi = Math.min(config.holds.photo.max, remaining);
+    const end = snapEnd(grid, cursor, lo, hi, cursor + config.holds.photo.default);
+    return { item, instance, duration: r6(end - cursor), window: null, speed: { id: "normal" } };
+  }
+
+  // Video: the speed curve first (its rate bounds the slice), then the cut.
+  const window = windowFor(
+    item,
+    instance,
+    ctx.analyses,
+    ctx.windows,
+    ctx.shuffleWindows ? rng : undefined,
+  );
+  const span = Math.max(window.end - window.start, EPS);
+  const forcedSlow =
+    fitMode === "stretch" ? style.allowed.speed.find((ref) => ref.id === "slow") : undefined;
+  const speedRef =
+    forcedSlow ??
+    (style.allowed.speed.length > 0 ? pick(rng, style.allowed.speed) : ({ id: "normal" } as PresetRef));
+  const pickedRate = refRate(speedRef);
+  const k = ctx.minBeats + Math.floor(rng() * (ctx.maxBeats - ctx.minBeats + 1)); // seeded beats per slot
+  const hi = Math.min(
+    config.holds.video.max,
+    remaining,
+    Math.max(lo, span / pickedRate), // the slice must cover duration × rate
+  );
+  // Stage 07: cuts land on the beat grid — a drop inside the comfortable
+  // window wins, so the cut lands on it. Only styles whose on-drop pacing is
+  // shorter than their slowest pacing pull cuts to drops (energetic: 1 < 2;
+  // cinematic's steady 4-beat cut is not pulled short by a drop).
+  const dropCut =
+    style.beatsPerSlot.onDrop < ctx.maxBeats
+      ? grid.drops.find((d) => d > cursor + lo - EPS && d <= cursor + hi + EPS)
+      : undefined;
+  const end = snapEnd(grid, cursor, lo, hi, dropCut ?? cursor + k * grid.beatSec);
+  const duration = r6(end - cursor);
+  const rate = r6(Math.min(pickedRate, span / duration)); // short clip → slow down, never run dry
+  return { item, instance, duration, window, speed: speedRefFor(rate) };
+}
+
+/**
+ * M8 remap pass (Stage 07 "Shuffle", FR-16/17/18): rebuild the placement
+ * list with locked slots pinned to their clip, trimmed part and duration,
+ * optionally permuting the unlocked clips with the seed — "random order …
+ * with locked slots holding their positions". Unlocked positions are placed
+ * again from the current cursor, so a pinned duration shifts the rest of
+ * the timeline without breaking it. Deterministic: same inputs, locks and
+ * seed always give the same result.
+ */
+function remapPlacements(
+  base: Placement[],
+  locks: ReadonlyMap<number, LockedSlot>,
+  keepOrder: boolean,
+  items: readonly BuildMediaInput[],
+  ctx: PlaceCtx,
+): Placement[] {
+  const byId = new Map(items.map((item) => [item.id, item]));
+  // Pins are absolute: a lock taken on a longer build keeps its slot even
+  // when this seed's walk would have stopped earlier.
+  let count = base.length;
+  for (const index of locks.keys()) count = Math.max(count, index + 1);
+
+  interface Task {
+    pin: LockedSlot | null;
+    item: BuildMediaInput | null;
+  }
+  const tasks: Task[] = [];
+  for (let index = 0; index < count; index += 1) {
+    const pin = locks.get(index) ?? null;
+    const item = pin ? (byId.get(pin.mediaId) ?? null) : (base[index]?.item ?? null);
+    tasks.push({ pin, item });
+  }
+
+  // FR-18: random order permutes the unlocked clips among themselves; the
+  // locked positions are not in the pool, so they hold.
+  if (!keepOrder) {
+    const pool = tasks.filter((task) => task.pin === null && task.item !== null);
+    const clips = pool.map((task) => task.item as BuildMediaInput);
+    for (let i = clips.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(ctx.rng() * (i + 1));
+      const swap = clips[i] as BuildMediaInput;
+      clips[i] = clips[j] as BuildMediaInput;
+      clips[j] = swap;
+    }
+    pool.forEach((task, index) => {
+      task.item = clips[index] as BuildMediaInput;
+    });
+  }
+
+  const out: Placement[] = [];
+  const instanceCount = new Map<string, number>();
+  let cursor = 0;
+  for (const task of tasks) {
+    if (task.pin) {
+      const item = task.item;
+      if (!item) continue; // pin references media this batch does not have
+      const pin = task.pin;
+      out.push({
+        item,
+        instance: 1, // a locked trim never cycles alternatives
+        duration: pin.duration,
+        window: item.kind === "photo" ? null : { start: pin.sourceIn, end: pin.sourceOut, score: 0 },
+        speed: pin.speed,
+        locked: true,
+        pinned: { sourceIn: pin.sourceIn, sourceOut: pin.sourceOut },
+      });
+      cursor = r6(cursor + pin.duration);
+      continue;
+    }
+    if (!task.item) continue; // a position past the walk with nothing to fill it
+    const remaining = ctx.fitMode === "all" ? Number.POSITIVE_INFINITY : ctx.target - cursor;
+    const placement = placeItem(task.item, cursor, remaining, ctx, instanceCount);
+    if (!placement) break;
+    out.push(placement);
+    cursor = r6(cursor + placement.duration);
+  }
+  return out;
+}
+
 /**
  * The source part a placement plays: the best window on first use, the next
  * best analysis windows as the item is reused (Stage 07 "reuse clips with
  * different parts"), and the whole clip when there is no analysis.
+ * With `shuffleRng` (M8), the window comes from the stored alternatives with
+ * the seed instead — Stage 07: "keep the next best windows as alternatives
+ * for shuffle".
  */
 function windowFor(
   item: BuildMediaInput,
   instance: number,
   analyses: ReadonlyMap<string, MediaAnalysis> | undefined,
   best: ReadonlyMap<string, AnalysisWindow>,
+  shuffleRng?: Rng,
 ): AnalysisWindow {
+  if (shuffleRng) {
+    const list = (analyses?.get(item.id)?.windows ?? []).filter((w) => w.end > w.start);
+    if (list.length > 0) {
+      const chosen = pick(shuffleRng, list);
+      const start = clamp(r6(chosen.start), 0, item.duration);
+      const end = clamp(r6(chosen.end), 0, item.duration);
+      if (end > start) return { start, end, score: chosen.score };
+    }
+  }
   if (instance > 1) {
     const list = analyses?.get(item.id)?.windows ?? [];
     const alt = list.length > 0 ? list[(instance - 1) % list.length] : undefined;

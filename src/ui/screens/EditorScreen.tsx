@@ -1,12 +1,12 @@
 /**
  * Editor (M2 slice, Stage 06 screen 5): top bar, the 9:16 preview canvas,
- * the playback controls and the tool row. The tool row lands here with M5
- * for Music (Flow G); the other tools toast until their drawers arrive with
- * M9, which also brings the timeline, trim handles, slot panels and
- * undo/redo. Export arrived with M3. The canvas is created by the player
- * and appended here (StrictMode-safe: the effect attaches and detaches
- * cleanly), and all playback state comes from playerStore (Stage 10: UI →
- * store → player).
+ * the playback controls and the tool row. Music's drawer arrived with M5
+ * (Flow G), Style and Shuffle with M8 (Flow F/D) and the undo/redo pair near
+ * the controls (Stage 06) — the other tools toast until their drawers arrive
+ * with M9, which also brings the timeline, trim handles and slot panels.
+ * Export arrived with M3. The canvas is created by the player and appended
+ * here (StrictMode-safe: the effect attaches and detaches cleanly), and all
+ * playback state comes from playerStore (Stage 10: UI → store → player).
  */
 import { useEffect, useRef, useState } from "react";
 import {
@@ -19,9 +19,11 @@ import {
   Palette,
   Pause,
   Play,
+  Redo2,
   Shuffle,
   Sparkles,
   Type,
+  Undo2,
   Volume2,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
@@ -30,6 +32,8 @@ import { useExportStore } from "@/store/exportStore";
 import { usePlayerStore } from "@/store/playerStore";
 import ExportSheet from "@/ui/components/ExportSheet";
 import MusicDrawer from "@/ui/components/MusicDrawer";
+import ShuffleDrawer from "@/ui/components/ShuffleDrawer";
+import StyleDrawer from "@/ui/components/StyleDrawer";
 
 /** Stage 06 tool row: each tool opens a bottom drawer. */
 const TOOLS = [
@@ -67,7 +71,13 @@ const EditorScreen = () => {
   const destroy = usePlayerStore((s) => s.destroy);
   const exportOpen = useExportStore((s) => s.open);
   const openExport = useExportStore((s) => s.openSheet);
+  const history = useAppStore((s) => s.history);
+  const future = useAppStore((s) => s.future);
+  const undo = useAppStore((s) => s.undo);
+  const redo = useAppStore((s) => s.redo);
   const [musicOpen, setMusicOpen] = useState(false);
+  const [styleOpen, setStyleOpen] = useState(false);
+  const [shuffleOpen, setShuffleOpen] = useState(false);
 
   const previewRef = useRef<HTMLDivElement>(null);
   const playing = status === "playing";
@@ -82,12 +92,19 @@ const EditorScreen = () => {
 
   const leave = () => setScreen("home");
 
-  // Music opens its drawer with the preview paused (M5: the drawer auditions
-  // the track itself); the other tools toast until M9 lands their drawers.
+  // Music (M5) auditions the track itself; Style (M8 Flow F) and Shuffle (M8
+  // Flow D) open their drawers on a paused preview. The other tools toast
+  // until M9 lands their drawers.
   const openTool = (id: string, label: string) => {
     if (id === "music") {
       pause();
       setMusicOpen(true);
+    } else if (id === "style") {
+      pause();
+      setStyleOpen(true);
+    } else if (id === "shuffle") {
+      pause();
+      setShuffleOpen(true);
     } else {
       toast({ title: `${label} arrives in a later milestone.` });
     }
@@ -158,9 +175,29 @@ const EditorScreen = () => {
         )}
       </div>
 
-      {/* Controls: play centred, fullscreen right (undo/redo join in M9). */}
+      {/* Controls: undo/redo left, play centred, fullscreen right (Stage 06:
+          "Undo and redo near the controls" — one shuffle is one step, M8). */}
       <div className="grid grid-cols-3 items-center px-4 py-2">
-        <span aria-hidden="true" />
+        <div className="flex items-center gap-1 justify-self-start">
+          <button
+            aria-label="Undo"
+            data-testid="undo"
+            disabled={history.length === 0}
+            onClick={undo}
+            className="rounded-full p-2 transition active:scale-95 disabled:opacity-30"
+          >
+            <Undo2 className="h-5 w-5" />
+          </button>
+          <button
+            aria-label="Redo"
+            data-testid="redo"
+            disabled={future.length === 0}
+            onClick={redo}
+            className="rounded-full p-2 transition active:scale-95 disabled:opacity-30"
+          >
+            <Redo2 className="h-5 w-5" />
+          </button>
+        </div>
         <button
           aria-label={playing ? "Pause" : "Play"}
           disabled={!canPlay}
@@ -183,7 +220,8 @@ const EditorScreen = () => {
         <span>{formatTime(duration)}</span>
       </div>
 
-      {/* Tool row (Stage 06): Music is live (M5); the rest join in M9. */}
+      {/* Tool row (Stage 06): Music is live (M5); Style and Shuffle joined
+          in M8; the rest arrive with M9. */}
       <div
         data-testid="tool-row"
         className="grid grid-cols-8 gap-1 px-2 pb-1"
@@ -205,6 +243,8 @@ const EditorScreen = () => {
 
       {exportOpen && <ExportSheet />}
       {musicOpen && <MusicDrawer onClose={() => setMusicOpen(false)} />}
+      {styleOpen && <StyleDrawer onClose={() => setStyleOpen(false)} />}
+      {shuffleOpen && <ShuffleDrawer onClose={() => setShuffleOpen(false)} />}
     </div>
   );
 };
