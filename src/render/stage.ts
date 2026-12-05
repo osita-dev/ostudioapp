@@ -309,17 +309,17 @@ export async function createStage(
         durationSec: overlap,
       });
       // The blur backgrounds follow the alpha of the slot they belong to.
-      blurOut.visible = outgoing.visible;
+      // Visibility is drawSlot's call alone (only fill === "blur" shows one) —
+      // re-setting it here would resurrect a stale texture whose media the
+      // export pool has already released (crash: null texture source).
       blurOut.alpha = outgoing.alpha;
-      blurIn.visible = incoming.visible;
       blurIn.alpha = incoming.alpha;
     } else if (slot) {
       outgoing.visible = false;
       blurOut.visible = false;
       drawSlot(blurIn, incoming, slot, time);
       incoming.alpha = 1;
-      blurIn.visible = incoming.visible;
-      blurIn.alpha = 1;
+      blurIn.alpha = 1; // visible only when drawSlot filled it (see above)
     } else {
       outgoing.visible = false;
       incoming.visible = false;

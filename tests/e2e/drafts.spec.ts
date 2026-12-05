@@ -74,6 +74,9 @@ test("Flow H: reload restores the project exactly; Home lists the draft", async 
   await page.getByTestId("draft-duplicate").click();
   await expect(cards(page)).toHaveCount(2);
   await expect(page.getByTestId("drafts-count")).toHaveText("2 drafts");
+  // The first menu unmounts after its close animation (Radix presence) —
+  // wait it out, or its Delete item lingers alongside the next menu's.
+  await expect(page.getByTestId("draft-duplicate")).toHaveCount(0);
 
   // …and delete returns it to one (the newest card first).
   await page.getByTestId("draft-menu").first().click();

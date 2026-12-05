@@ -229,7 +229,11 @@ export const useExportStore = create<ExportStore>((set, get) => ({
       });
     } catch (error) {
       if (error instanceof ExportCancelled) set({ phase: "idle", progress: 0 });
-      else set({ phase: "error", error: messageOf(error) });
+      else {
+        // Keep the full stack in the console: the sheet only shows the message.
+        console.error("Export failed:", error);
+        set({ phase: "error", error: messageOf(error) });
+      }
     } finally {
       cancelled = false;
       if (wakeLock) await wakeLock.release().catch(() => {});

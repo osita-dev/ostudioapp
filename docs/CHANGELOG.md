@@ -2,6 +2,73 @@
 
 All notable changes to O Studio, newest first. Format follows Keep a Changelog loosely.
 
+## [0.13.0] — 2026-12-05 — M12 Text, effects, canvas & polish
+
+### Added
+
+- Canvas (FR-24, Stage 06 "Canvas" tool): the Canvas drawer picks 9:16 /
+  1:1 / 16:9 (`config.canvas.ratios` — the brief names only 9:16, the short
+  set is ours, flagged) and every slot's fill (none vs blurred cover-fit
+  copy) recomputes across the timeline (`appStore.setCanvas`).
+  `src/render/canvasFit.ts` is the one place fill-vs-ratio lives; the blur
+  fill is two BlurFilters plus an overscan of `1 + 2 * radiusRatio`
+  (`config.canvas.backgroundBlur`, DEFAULT — Stage 16 tunes on a phone).
+  Preview and export both follow `Project.canvas`
+  (`previewPlayer.ts`, `exportStore` frame dims).
+- Text (FR-27, Stage 06 "Text" tool): the Text drawer adds/edits/removes up
+  to `config.text.maxItems` titles — content, four system font stacks (no
+  downloads — Stage 10 offline rule), five colours, size, position, start
+  time and duration — committed as one undo step each (`addText`/
+  `updateText`/`removeText`); a new item starts at (0.5, 0.72), 0 s,
+  2.5 s (flagged). Four animation presets (fade-up, pop, slide, typewriter —
+  `src/presets/text.ts`, all pure functions of time) run through in/out
+  phases clamped to duration/2 so an item never pops away; the typewriter
+  reveals from an opaque first character. Rendering rasterises to a Canvas 2D
+  buffer once per change and uploads it as a Pixi sprite
+  (`src/render/textLayer.ts`, Canvas 2D for text — Stage 11 tech stack);
+  size is a fraction of the canvas height so preview and export match
+  (FR-30).
+- Effects (FR-13/14, Stage 07 style examples): the Effects drawer applies one
+  effect across the timeline (`setEffectAll` — flagged: every slot, including
+  locked ones) and the slot panel's Effect row sets one slot. Four presets in
+  `src/presets/effects.ts`, parameters all in `config.effects` (DEFAULT):
+  shake is a position offset (pure time → no filter), glitch and vignette are
+  custom GLSL fragments (`src/render/effectShaders.ts`, Stage 11 "custom
+  GLSL fragment programs"), grain is Pixi's NoiseFilter with a seeded step so
+  preview and export flicker identically. The style builder fills its effect
+  lists (shake/glitch → Energetic, grain/vignette → Cinematic) under the
+  existing heavy cap: at most one heavy (glitch) slot in four (flagged).
+- Speed (FR-13): the Speed drawer applies normal/slow/fast across the
+  timeline (`setSpeedAll` — flagged: skips locked slots).
+- Tests: `tests/textEffects.test.ts` (15 unit: preset curves, fill math,
+  text raster/animation phases) and `tests/e2e/m12.spec.ts` (4: canvas ratio
+  + fill, text add/edit/undo, effects & speed drawers), plus baseline updates
+  in `config.test.ts`, `shuffle.test.ts`, `editor.spec.ts`.
+
+### Changed
+
+- The export sheet's resolution rows mean the **short side** of the frame
+  ("720p" → 720×1280 in 9:16, 720×720 in 1:1 — FR-29 parity with the
+  canvas ratios; flagged).
+- The renderer is pinned to `preference: "webgl"`: custom GLSL fragment
+  programs are WebGL, checked against the Pixi `Filter` docs.
+- Text commits on blur, preset chips immediately and sliders on release;
+  the Text drawer stays open after a pick while Canvas/Effects/Speed close
+  (flagged).
+
+### Fixed
+
+- Export no longer crashes mid-walk (`Cannot read properties of null
+  (reading 'alphaMode')`): the crossfade branch re-set each blur sprite's
+  visibility after `drawSlot` had hidden it for a non-blur slot,
+  resurrecting a stale texture the export pool had already released — a
+  batched sprite with a destroyed source. Visibility is now `drawSlot`'s
+  call alone; only alpha follows the transition
+  (`src/render/stage.ts`).
+- `tests/e2e/drafts.spec.ts` Flow H waits for the first ⋮ menu to unmount
+  before opening the next, so its Delete item is unambiguous (Radix close
+  animation; test-only).
+
 ## [0.12.0] — 2026-12-04 — M11 Drafts & responsive layout
 
 ### Added
