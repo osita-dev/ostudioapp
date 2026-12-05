@@ -55,9 +55,18 @@ import {
   type TrimValues,
 } from "@/engine/slotEdit";
 import { DEFAULT_STYLE_ID, getStyle } from "@/engine/styles";
-import type { AnalysisWindow, BeatMap, MediaAnalysis, MixSettings, PresetRef, Project } from "@/engine/types";
+import type {
+  AnalysisWindow,
+  BeatMap,
+  MediaAnalysis,
+  MixSettings,
+  PresetRef,
+  Project,
+  TextItem,
+} from "@/engine/types";
+import { projectDuration } from "@/render/timeline";
 import type { PoolItem } from "@/render/mediaPool";
-import { getAnalysis, getBeatMap, getMedia, putAnalysis, putBeatMap, type MediaItem } from "@/storage/db";
+import { getAllMedia, getAnalysis, getBeatMap, getMedia, putAnalysis, putBeatMap, type MediaItem } from "@/storage/db";
 import {
   deleteDraft as deleteDraftRecord,
   duplicateDraft as duplicateDraftRecord,
@@ -210,6 +219,18 @@ interface AppState {
   toggleSlotLock(index: number): void;
   /** M10 Sound drawer (FR-20/21/22): one committed change — one undo step. */
   setMix(patch: Partial<MixSettings>): void;
+
+  /** M12 (FR-27): one text title — returns the new id (or null); one undo step. */
+  addText(): string | null;
+  updateText(id: string, patch: Partial<Omit<TextItem, "id">>): void;
+  removeText(id: string): void;
+
+  /** M12 (FR-24): the Canvas drawer's ratio — recomputes every slot fill. */
+  setCanvas(ratioId: string): Promise<void>;
+
+  /** M12 (FR-13): apply an effect / speed preset across the timeline. */
+  setEffectAll(effect: PresetRef | null): void;
+  setSpeedAll(speed: PresetRef): Promise<void>;
   /** M9 FR-26: import more media with the red + and append it to the end. */
   addMedia(files: File[]): Promise<{ added: number; failures: ImportFailure[] }>;
   /** M9: swap a slot's clip for a newly imported file — one undo step. */
@@ -1106,6 +1127,128 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((state) => ({ ...withHistory(state), activeProject: { ...activeProject, mix } }));
   },
 
+  addText: () => {
+    const { activeProject } = get();
+    if (!activeProject) return null;
+    if (activeProject.text.length >= config.text.maxItems) return null;
+    const total = projectDuration(activeProject);
+    const item: TextItem = {
+      id: nanoid(),
+      text: "Title",
+      start: 0,
+      duration: Math.max(0.1, Math.min(config.text.defaultDurationSec, total || config.text.defaultDurationSec)),
+      animation: { id: config.text.defaults.animation },
+      position: { x: config.text.defaults.x, y: config.text.defaults.y },
+      fontId: config.text.defaults.fontId,
+      color: config.text.defaults.color,
+    };
+    set((state) => ({
+      ...withHistory(state),
+      activeProject: { ...activeProject, text: [...activeProject.text, item] },
+    }));
+    return item.id;
+  },
+
+  updateText: (id, patch) => {
+    const { activeProject } = get();
+    if (!activeProject) return;
+    const index = activeProject.text.findIndex((item) => item.id === id);
+    if (index < 0) return;
+    const current = activeProject.text[index];
+    const total = projectDuration(activeProject);
+    // Timing stays inside the timeline: a title cannot outlive the edit.
+    const start = Math.min(Math.max(patch.start ?? current.start, 0), Math.max(total - 0.1, 0));
+    const duration = Math.min(
+      Math.max(patch.duration ?? current.duration, 0.1),
+      Math.max(total - start, 0.1),
+    );
+    const next: TextItem = { ...current, ...patch, id, start, duration };
+    const changed = (Object.keys(patch) as (keyof TextItem)[]).some(
+      (key) => JSON.stringify(current[key]) !== JSON.stringify(next[key]),
+    );
+    if (!changed) return;
+    const text = [...activeProject.text];
+    text[index] = next;
+    set((state) => ({ ...withHistory(state), activeProject: { ...activeProject, text } }));
+  },
+
+  removeText: (id) => {
+    const { activeProject } = get();
+    if (!activeProject) return;
+    const text = activeProject.text.filter((item) => item.id !== id);
+    if (text.length === activeProject.text.length) return;
+    set((state) => ({ ...withHistory(state), activeProject: { ...activeProject, text } }));
+  },
+
+  setCanvas: async (ratioId) => {
+    const { activeProject } = get();
+    if (!activeProject) return;
+    const ratio = config.canvas.ratios.find((candidate) => candidate.id === ratioId);
+    if (!ratio) return;
+    if (activeProject.canvas.width === ratio.width && activeProject.canvas.height === ratio.height) return;
+    const canvas = { width: ratio.width, height: ratio.height, fps: activeProject.canvas.fps };
+    const aspect = ratio.width / ratio.height;
+    // FR-24: the blurred-fill decision depends on the canvas shape, so every
+    // slot's fill is recomputed from the same rule the builder used.
+    let records = new Map<string, MediaItem>();
+    try {
+      records = new Map((await getAllMedia()).map((item) => [item.id, item]));
+    } catch {
+      // IndexedDB unavailable — slots keep their current fill.
+    }
+    const slots = activeProject.slots.map((slot) => {
+      const media = records.get(slot.mediaId);
+      if (!media) return slot;
+      return { ...slot, fill: fillFor({ width: media.width, height: media.height }, aspect) };
+    });
+    set((state) => ({ ...withHistory(state), activeProject: { ...activeProject, canvas, slots } }));
+  },
+
+  setEffectAll: (effect) => {
+    const { activeProject } = get();
+    if (!activeProject) return;
+    const changed = activeProject.slots.some((slot) => (slot.effect?.id ?? null) !== (effect?.id ?? null));
+    if (!changed) return;
+    // Each slot gets its own ref copy (same rule as the builder's picks).
+    const slots = activeProject.slots.map((slot) => ({
+      ...slot,
+      effect: effect ? { ...effect, ...(effect.params ? { params: { ...effect.params } } : {}) } : null,
+    }));
+    set((state) => ({ ...withHistory(state), activeProject: { ...activeProject, slots } }));
+  },
+
+  setSpeedAll: async (speed) => {
+    const { activeProject } = get();
+    if (!activeProject) return;
+    // The refit needs each source's real length and shape (slotEdit).
+    let records = new Map<string, MediaItem>();
+    try {
+      records = new Map((await getAllMedia()).map((item) => [item.id, item]));
+    } catch {
+      return; // no media records: nothing can be refit safely
+    }
+    let slots = [...activeProject.slots];
+    let changed = 0;
+    for (let index = 0; index < slots.length; index++) {
+      const slot = slots[index];
+      if (slot.speed.id === speed.id) continue;
+      // A lock freezes the slot's duration and a speed change refits it
+      // (FR-16/FR-17): locked clips are left alone — flagged call.
+      if (slot.locked) continue;
+      const media = records.get(slot.mediaId);
+      if (!media) continue;
+      slots = withPreset(slots, index, "speed", speed, {
+        kind: media.kind,
+        duration: media.duration,
+        width: media.width,
+        height: media.height,
+      });
+      changed += 1;
+    }
+    if (changed === 0) return;
+    set((state) => ({ ...withHistory(state), activeProject: { ...activeProject, slots } }));
+  },
+
   addMedia: async (files) => {
     const { activeProject, importing, analyzing } = get();
     if (!activeProject || importing || analyzing || files.length === 0) {
@@ -1275,7 +1418,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         sourceIn: trim.sourceIn,
         sourceOut: trim.sourceOut,
         duration: trim.duration,
-        fill: fillFor(item),
+        // The project's canvas decides the fill (M12 Canvas drawer), not config.
+        fill: fillFor(item, state.activeProject.canvas.width / state.activeProject.canvas.height),
       };
       return {
         ...withHistory(state),

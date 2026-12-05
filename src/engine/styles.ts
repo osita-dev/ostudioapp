@@ -3,10 +3,11 @@
  * reference [presets] by id"). Pure data: the styles Engine v1 ships, with
  * the pacing numbers from config (Stage 16 tunes those).
  *
- * Only preset ids the renderer supports may appear in `allowed` — the full
- * looks (snap zoom, flash and whip-pan transitions, glitch and camera shake,
- * film grain and vignette) grow in as those milestones land; effects and
- * look are empty until then. The sfx maps arrived with M10 (FR-23): each
+ * Only preset ids the renderer supports may appear in `allowed` (Stage 14
+ * rule 2). M12 filled the effects lists (shake/glitch for Energetic, grain/
+ * vignette for Cinematic); `look` (grade presets — snap zoom, flash and
+ * whip-pan, halation and warm grade) still ships empty because no look
+ * renderer exists. The sfx maps arrived with M10 (FR-23): each
  * transition points at one of audio/synth.ts's sound files, and the
  * builder derives Slot.sfx from it (Stage 08: "transition id -> sound
  * file"). The selection rules over them (weighted placement of heavy
@@ -29,7 +30,10 @@ const energetic: StylePreset = {
   },
   allowed: {
     camera: [{ id: "none" }, { id: "push-in" }, { id: "pull-out" }],
-    effects: [], // glitch / camera shake arrive with the effects milestone
+    // Stage 07 Energetic: "glitch and camera shake on drops" — both heavy,
+    // so the builder's cap keeps them to maxHeavyEffectRatio of the slots
+    // and the rest carry no effect.
+    effects: [{ id: "shake" }, { id: "glitch" }],
     transitions: [{ id: "cut" }, { id: "fade" }], // flash / whip-pan with it
     speed: [{ id: "normal" }, { id: "slow" }, { id: "fast" }],
     // Stage 07: Energetic ships "whoosh and hit sound effects" (FR-23).
@@ -37,7 +41,7 @@ const energetic: StylePreset = {
   },
   look: [], // bright punchy grade renders with the look presets
   maxHeavyEffectRatio: config.styles.energetic.maxHeavyEffectRatio,
-  heavyEffectIds: [],
+  heavyEffectIds: ["shake", "glitch"],
 };
 
 /**
@@ -57,7 +61,10 @@ const cinematic: StylePreset = {
   },
   allowed: {
     camera: [{ id: "none" }, { id: "push-in" }, { id: "pull-out" }], // slow push-ins
-    effects: [], // film grain / vignette / halation arrive with the look milestone
+    // Stage 07 Cinematic: "film grain, vignette, halation and glow" — grain
+    // and vignette are the steady looks this renderer ships; both are light
+    // so every slot may carry one (the heavy cap does not touch them).
+    effects: [{ id: "grain" }, { id: "vignette" }],
     transitions: [{ id: "cut" }, { id: "fade" }], // dip transitions with it
     speed: [{ id: "normal" }, { id: "slow" }], // slow motion on strong moments
     // Stage 07: Cinematic ships "soft risers and impacts" (FR-23).

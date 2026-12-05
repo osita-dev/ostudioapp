@@ -9,6 +9,7 @@
 import { create } from "zustand";
 import { config } from "@/config";
 import { mixOffline } from "@/audio/offlineMix";
+import { exportSizeFor } from "@/render/canvasFit";
 import { checkExportSupport, type ExportSupport } from "@/media/codecSupport";
 import { exportProject, ExportCancelled } from "@/render/exportRenderer";
 import { estimateExportBytes, videoBitrateFor } from "@/render/exportSchedule";
@@ -29,9 +30,20 @@ export interface ExportResult {
 /** Cancel flag for the run in progress (module state, like the player instance). */
 let cancelled = false;
 
-function heightFor(width: number): number {
-  const match = config.export.resolutions.find((resolution) => resolution.width === width);
-  return match?.height ?? config.export.defaultHeight;
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * The export frame for the chosen resolution (M12, FR-29): the resolution's
+ * SHORT side, scaled to the project's canvas shape — 1080p stays 1080×1920
+ * at the default 9:16, 1080×1080 at 1:1, 1920×1080 at 16:9. Falls back to
+ * the default canvas when no project is open (the sheet only runs with one).
+ */
+function exportDims(resolutionWidth: number): { width: number; height: number } {
+  const project = useAppStore.getState().activeProject;
+  const canvas = project?.canvas ?? { width: config.canvas.width, height: config.canvas.height };
+  return exportSizeFor(canvas, resolutionWidth);
 }
 
 /** "O Studio 20261203-1432.mp4" — the owner's export naming (M3). */
@@ -51,10 +63,6 @@ function canShareFiles(files: File[]): boolean {
   } catch {
     return false;
   }
-}
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function currentDuration(): number {
@@ -143,9 +151,10 @@ export const useExportStore = create<ExportStore>((set, get) => ({
 
   refreshSupport: async () => {
     const { resolutionWidth, fps } = get();
+    const { width, height } = exportDims(resolutionWidth);
     const support = await checkExportSupport({
-      width: resolutionWidth,
-      height: heightFor(resolutionWidth),
+      width,
+      height,
       fps,
       bitrate: videoBitrateFor(resolutionWidth, fps),
     });
@@ -162,8 +171,9 @@ export const useExportStore = create<ExportStore>((set, get) => ({
     if (!project || !media || !support?.ok || phase === "running") return;
 
     cancelled = false;
-    const width = resolutionWidth;
-    const height = heightFor(width);
+    // The frame follows the project's canvas shape; the bitrate table keys
+    // on the resolution's short side, which is what the sheet picked.
+    const { width, height } = exportDims(resolutionWidth);
     set({ phase: "running", progress: 0, error: null, result: null });
 
     // Keep the screen awake while a phone encodes (best effort: a denied
@@ -192,7 +202,7 @@ export const useExportStore = create<ExportStore>((set, get) => ({
         width,
         height,
         fps,
-        videoBitrate: videoBitrateFor(width, fps),
+        videoBitrate: videoBitrateFor(resolutionWidth, fps),
         audioCodec: support.audioCodec ?? "aac",
         mixedAudio,
         writable,

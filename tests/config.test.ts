@@ -8,7 +8,11 @@ import { config } from "../src/config";
  */
 describe("config: values from the brief", () => {
   it("canvas is 1080x1920 at 30 fps (FR-24, FR-29)", () => {
-    expect(config.canvas).toEqual({ width: 1080, height: 1920, fps: 30 });
+    expect(config.canvas).toMatchObject({ width: 1080, height: 1920, fps: 30 });
+    // M12: the Canvas drawer's ratio set (FR-24 names 9:16 the default) and
+    // the blurred background fill's blur (FR-24) live on the canvas too.
+    expect(config.canvas.ratios.map((ratio) => ratio.id)).toEqual(["9:16", "1:1", "16:9"]);
+    expect(config.canvas.backgroundBlur.radiusRatio).toBeGreaterThan(0);
   });
 
   it("preview budget is about 405x720 (Stage 10)", () => {

@@ -6,10 +6,8 @@
  * reference's selected clip keeps its handles visible, screenshots
  * 023633/023646). The four preset rows are shadcn Dropdowns bound to the
  * registry (Stage 10: UI → store → engine); every pick is one store action
- * and therefore one undo step (Flow E, FR-25).
- *
- * Effect currently offers only None: effect presets arrive with M12, and
- * only registered ids may appear in a menu (Stage 14 rule 2).
+ * and therefore one undo step (Flow E, FR-25). M12 fills the Effect row
+ * with the four registered effect presets (glitch, shake, grain, vignette).
  */
 import { Check, ChevronDown, Lock, LockOpen, Repeat, Trash2, X } from "lucide-react";
 import type { PresetRef } from "@/engine/types";
@@ -33,7 +31,13 @@ interface Option {
 const NONE: Option = { id: null, label: "None", ref: null };
 
 /** Only ids the registry can resolve (Stage 14: no fake entries). */
-const EFFECTS: Option[] = [NONE]; // glitch / film grain… arrive with M12
+const EFFECTS: Option[] = [
+  NONE,
+  { id: "shake", label: "Camera shake", ref: { id: "shake" } },
+  { id: "glitch", label: "Glitch", ref: { id: "glitch" } },
+  { id: "grain", label: "Film grain", ref: { id: "grain" } },
+  { id: "vignette", label: "Vignette", ref: { id: "vignette" } },
+];
 
 const TRANSITIONS: Option[] = [
   NONE,

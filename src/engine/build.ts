@@ -663,12 +663,16 @@ function speedRefFor(rate: number): PresetRef {
 
 /**
  * Stage 07: "shapes that don't fit 9:16 get a blurred fill" — any aspect
- * beyond the tolerance from the canvas is filled; the blur itself renders in
- * a later milestone (the flag here is the slot's honest data).
+ * beyond the tolerance from the canvas is filled (the blur itself renders
+ * in the stage, M12). The canvas aspect is a parameter so the Canvas
+ * drawer's ratio change can recompute every slot's fill (FR-24); the
+ * default keeps the build path on the project's canvas.
  */
-export function fillFor(item: Pick<BuildMediaInput, "width" | "height">): "none" | "blur" {
+export function fillFor(
+  item: Pick<BuildMediaInput, "width" | "height">,
+  canvasAspect: number = config.canvas.width / config.canvas.height,
+): "none" | "blur" {
   if (!item.width || !item.height) return "none";
   const aspect = item.width / item.height;
-  const canvasAspect = config.canvas.width / config.canvas.height;
   return Math.abs(aspect - canvasAspect) > config.build.fillTolerance ? "blur" : "none";
 }

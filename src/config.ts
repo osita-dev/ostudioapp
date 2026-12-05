@@ -12,6 +12,25 @@ export const config = {
     width: 1080,
     height: 1920,
     fps: 30,
+    /**
+     * Ratios the Canvas drawer offers (FR-24 names 9:16 the default; the
+     * brief gives no others, so the short set is ours — flagged, Stage 16
+     * tunes nothing here). The dims are the base the export sheet scales:
+     * "1080p" means the short side is 1080 (9:16 → 1080×1920, 16:9 →
+     * 1920×1080), "720p" scales the same way.
+     */
+    ratios: [
+      { id: "9:16", label: "9:16", width: 1080, height: 1920 },
+      { id: "1:1", label: "1:1", width: 1080, height: 1080 },
+      { id: "16:9", label: "16:9", width: 1920, height: 1080 },
+    ],
+    /**
+     * FR-24: media that is not the canvas shape sits on a blurred, cover-fit
+     * copy of itself. radiusRatio is of the canvas height (preview and export
+     * scale together, so both look the same); quality is the BlurFilter
+     * pass count (DEFAULT — Stage 16 tunes on a real phone).
+     */
+    backgroundBlur: { radiusRatio: 0.022, quality: 4 },
   },
 
   /** Preview renders at about 405x720 for speed (Stage 10 performance budget, DEFAULT). */
@@ -364,6 +383,62 @@ export const config = {
     sfxGain: 0.8,
     peaksPerSec: 25,
     waveformRowHeightPx: 24,
+  },
+
+  /**
+   * Text (M12, FR-27 "basic animated text (titles)"): everything the text
+   * layer and the Text drawer tune. Fonts are system stacks only (no
+   * downloads — Stage 10 offline rule). sizeRatio is of the canvas height,
+   * so preview and export show the same relative type (FR-30). The timing
+   * numbers are the in/out phases every animation preset runs through
+   * (DEFAULT — Stage 16 tunes): inSec fades/animates the item in, outSec
+   * fades it out so it never pops away, the hold in between is whatever is
+   * left of the item's duration.
+   */
+  text: {
+    fonts: [
+      { id: "modern", label: "Modern", family: "system-ui, sans-serif", weight: "600" },
+      { id: "bold", label: "Bold", family: "system-ui, sans-serif", weight: "800" },
+      { id: "serif", label: "Serif", family: "Georgia, 'Times New Roman', serif", weight: "700" },
+      { id: "mono", label: "Mono", family: "ui-monospace, 'Courier New', monospace", weight: "600" },
+    ],
+    colors: ["#ffffff", "#ffe14d", "#000000", "#ff5c7a", "#7af0ff"],
+    sizeRatio: 0.055,
+    /** Outline width as a fraction of the text size (0 = no outline). */
+    strokeRatio: 0.1,
+    inSec: 0.45,
+    outSec: 0.35,
+    defaultDurationSec: 2.5,
+    defaults: { animation: "fade-up", fontId: "modern", color: "#ffffff", x: 0.5, y: 0.72 },
+    maxItems: 10,
+    /** Per-animation preset parameters (all as fractions of the canvas). */
+    animations: {
+      riseRatio: 0.05, // fade-up travel distance (of height)
+      popFrom: 0.6, // pop's starting scale
+      popOvershoot: 1.08, // pop's peak before settling at 1
+      slideRatio: 0.3, // slide travel (of width)
+      typeRevealRatio: 0.6, // share of the duration the typewriter types in
+    },
+  },
+
+  /**
+   * Effects (M12, Stage 07 style examples + Stage 07 "effects and
+   * transitions are pure functions of time"): the preset parameters the
+   * renderer feeds per frame. Every value is DEFAULT, tuned in Stage 16.
+   * - shake: displacement amplitude as a fraction of canvas height and
+   *   oscillations per second.
+   * - glitch: RGB split in UV units and slice displacement, both scaled
+   *   by the preset's time curve (heavy — the style cap bounds how many
+   *   slots carry it).
+   * - grain: NoiseFilter amount (0..1 range per the Pixi docs) with a seed
+   *   step per second so preview and export flicker identically.
+   * - vignette: darkening strength at the corners (0..1).
+   */
+  effects: {
+    shake: { amplitudeRatio: 0.012, frequency: 14, decay: 4 },
+    glitch: { rgbShift: 0.006, sliceShift: 0.05, peaksPerSec: 3, baseLevel: 0.3 },
+    grain: { amount: 0.14, seedStep: 17 },
+    vignette: { strength: 0.55, innerRadius: 0.45 },
   },
 
   /**

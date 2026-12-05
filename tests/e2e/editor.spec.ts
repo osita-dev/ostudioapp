@@ -1,8 +1,8 @@
 /**
  * M9 (Stage 05 Flow E, Stage 13 done-when): "every action in Flow E works and
- * is undoable." Tap a slot to open its panel and change Transition, Speed
- * and Camera from the dropdowns (the Effect row exists but only offers None
- * until M12 ships the presets), drag the trim handles, reorder by drag,
+ * is undoable." Tap a slot to open its panel and change Effect, Transition,
+ * Speed and Camera from the dropdowns (the four registered effect presets
+ * landed with M12), drag the trim handles, reorder by drag,
  * delete, add media with the red +, replace a clip and toggle locks — each
  * action spending exactly one undo step (FR-25/FR-26, Stage 09 step 7).
  *
@@ -68,10 +68,12 @@ test("Flow E: each preset dropdown change is one undo step", async ({ page }) =>
   await page.getByTestId("timeline-slot-1").click();
   await expect(page.getByTestId("slot-panel")).toBeVisible();
 
-  // The Effect row exists (Stage 06) but only registered ids may appear in
-  // its menu, and effects arrive with M12 — so it says None.
+  // The Effect row is live from M12: only registered ids appear in its menu,
+  // and the builder may already have placed one of them on this slot.
   await expect(page.getByTestId("slot-effect")).toBeVisible();
-  await expect(page.getByTestId("slot-effect-value")).toHaveText("None");
+  expect(["None", "Camera shake", "Glitch", "Film grain", "Vignette"]).toContain(
+    (await page.getByTestId("slot-effect-value").textContent()) ?? "",
+  );
 
   // Transition: change → the row shows it → undo restores → redo re-applies.
   const transition = page.getByTestId("slot-transition-value");

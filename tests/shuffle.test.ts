@@ -279,7 +279,9 @@ describe("the second style: cinematic (M8, Stage 07)", () => {
     for (const ref of style.allowed.speed) expect(resolveSpeed(ref.id)).not.toBeNull();
     // slow motion only — the fast montage is energetic's (Stage 07 examples)
     expect(style.allowed.speed.map((ref) => ref.id)).not.toContain("fast");
-    expect(style.allowed.effects).toEqual([]);
+    // M12: the steady looks the renderer ships (both light, so the heavy
+    // effect cap never touches them); the grade itself still renders empty.
+    expect(style.allowed.effects.map((ref) => ref.id)).toEqual(["grain", "vignette"]);
     expect(style.look).toEqual([]);
     // M10 FR-23: cinematic ships the brief's "soft risers and impacts"
     // (Stage 07), pointing at audio/synth.ts's files.

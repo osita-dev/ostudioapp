@@ -15,6 +15,7 @@ import { duckSpansFor, sfxEvents, type DuckSpan } from "@/audio/mix";
 import type { Project, MediaAnalysis } from "@/engine/types";
 import { PreviewAudio } from "@/audio/previewGraph";
 import { readOpfsFile } from "@/storage/opfs";
+import { previewSizeFor } from "./canvasFit";
 import type { MediaPool, PoolItem } from "./mediaPool";
 import {
   activeSlotIndex,
@@ -113,9 +114,12 @@ export class PreviewPlayer {
         import("./mediaPool"),
       ]);
       const pool = new MediaPool(this.audio);
+      // The stage follows the project's canvas shape (M12 Canvas drawer) —
+      // the same aspect export will render, sized inside the preview budget.
+      const previewBox = previewSizeFor(project.canvas);
       const stage = await createStage(pool, {
-        width: config.preview.width,
-        height: config.preview.height,
+        width: previewBox.width,
+        height: previewBox.height,
         container,
       });
       if (epoch !== this.epoch) {
