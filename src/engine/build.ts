@@ -28,10 +28,12 @@ import { autoPick, getRecipe } from "./recipes";
 import { createRng, pick, weightedPick, type Rng } from "./random";
 import { DEFAULT_STYLE_ID, getStyle } from "./styles";
 import { compileSfx } from "./sfx";
+import { planText } from "./textPlan";
 import type {
   AnalysisWindow,
   BeatMap,
   BeatRole,
+  Details,
   Hit,
   MediaAnalysis,
   OnsetEvent,
@@ -104,6 +106,13 @@ export interface BuildInputs {
   flavorId?: string;
   /** Why this recipe (P4 `resolved.reason`); "explicit" by default. */
   recipeReason?: string;
+  /**
+   * P2-M9 (Stage 09 step 1/6): the user's Details sheet rides along so the
+   * text planner can place kinetic words and the end card on EVERY build —
+   * shuffle / style / re-snap re-plan from here. Absent or empty = the
+   * planner places nothing: "If Details are empty, no text is placed".
+   */
+  details?: Details;
 }
 
 /**
@@ -505,6 +514,21 @@ export function buildProject(inputs: BuildInputs, parts?: BuildParts): Project {
     applyVelocity(slots, arc, items, windowEnds);
   }
 
+  // P2-M9 (addendum "Kinetic text and end card", Stage 09 step 6): the text
+  // planner pops the user's Details words on the beat grid and holds the end
+  // card over the Outro. EMPTY DETAILS → planText returns [] — nothing is
+  // invented. It runs last and reads only sections/grid/energy, so slots,
+  // cuts and the beat grid are untouched (M8's "grid unbroken" rule holds).
+  const text = planText({
+    details: inputs.details ?? {},
+    recipe,
+    energy,
+    grid,
+    sections: arc ? arc.sections : [],
+    duration: target,
+    seed,
+  });
+
   return {
     version: PROJECT_VERSION,
     id: inputs.projectId ?? "project",
@@ -523,7 +547,7 @@ export function buildProject(inputs: BuildInputs, parts?: BuildParts): Project {
     // Flow G: beats were found → the edit is built against them (offset 0).
     ...(inputs.beatMap ? { music: { mediaId: inputs.beatMap.mediaId, offset: 0 } } : {}),
     mix: { ...config.sound.defaults },
-    text: [],
+    text, // P2-M9 planner output ([] when Details are empty)
     // --- Phase 2 (P2-M2, Stage 08): fields the planners fill in ---
     // P4 (P2-M5): the user's Video Type setting rides along unchanged;
     // `resolved` records what actually ran — "explicit" or the Auto
@@ -535,7 +559,9 @@ export function buildProject(inputs: BuildInputs, parts?: BuildParts): Project {
     sections: arc ? storedSections(arc) : [], // arc planner output (P2-M4)
     hits, // hit planner output (P2-M4)
     sfx: compileSfx({ slots, hits }), // one compiled timeline: transitions + hits (P5, P2-M3)
-    details: {}, // Details sheet untouched
+    // The user's Details sheet rides back out verbatim (P2-M9): the sheet
+    // edits it in the editor; the planner above reads inputs.details only.
+    details: inputs.details ?? {},
   };
 }
 

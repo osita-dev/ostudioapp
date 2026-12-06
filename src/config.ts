@@ -501,6 +501,46 @@ export const config = {
       slideRatio: 0.3, // slide travel (of width)
       typeRevealRatio: 0.6, // share of the duration the typewriter types in
     },
+
+    /**
+     * P2-M9 kinetic text (addendum "Kinetic text and end card", ER-13):
+     * tunables for engine/textPlan.ts — words from the user's Details pop on
+     * the beat grid, the end card holds title/CTA/logo over the outro.
+     * Empty Details produce no items at all (that rule lives in the planner,
+     * not here). Every number is DEFAULT (Stage 16 tunes).
+     * - kinetic: Energy picks the tier — how many beats each word waits
+     *   (beatsPerWord) and how long it shows (durationBeats), so high energy
+     *   pops a word every beat and low energy types one every 4. `maxWords`
+     *   caps what a long title may place; `minStartSec` keeps the first word
+     *   out of the hook's opening frames; `position` is the canvas-fraction
+     *   spot the words pop at (away from the end card's rows).
+     * - endCard: the window the card holds for — the recipe's Outro section
+     *   capped to `maxSec`, or the last `fallbackSec` seconds when the plan
+     *   has no sections — plus the title/CTA rows (canvas fractions) and the
+     *   logo's centred box (height and width as fractions of the canvas).
+     */
+    kinetic: {
+      enabled: true,
+      maxWords: 6,
+      minStartSec: 0.6,
+      position: { x: 0.5, y: 0.72 },
+      /** Ascending energy: the LAST tier whose minEnergy the Energy clears. */
+      tiers: [
+        { minEnergy: 0, beatsPerWord: 4, durationBeats: 3, animation: "typewriter" },
+        { minEnergy: 40, beatsPerWord: 2, durationBeats: 2, animation: "slide" },
+        { minEnergy: 75, beatsPerWord: 1, durationBeats: 1, animation: "pop" },
+      ],
+    },
+    endCard: {
+      enabled: true,
+      /** Longest the card may hold when the Outro section runs longer. */
+      maxSec: 4,
+      /** Card length with no sections to read (fit builds, no recipe arc). */
+      fallbackSec: 2.5,
+      title: { y: 0.46, animation: "pop" },
+      cta: { y: 0.6, animation: "slide" },
+      logo: { y: 0.3, heightRatio: 0.14, maxWidthRatio: 0.6 },
+    },
   },
 
   /**

@@ -18,6 +18,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   CircleHelp,
+  FileText,
   Frame,
   Gauge,
   Maximize,
@@ -38,6 +39,7 @@ import { useExportStore } from "@/store/exportStore";
 import { usePlayerStore } from "@/store/playerStore";
 import ExportSheet from "@/ui/components/ExportSheet";
 import CanvasDrawer from "@/ui/components/CanvasDrawer";
+import DetailsDrawer from "@/ui/components/DetailsDrawer";
 import EffectsDrawer from "@/ui/components/EffectsDrawer";
 import MusicDrawer from "@/ui/components/MusicDrawer";
 import ShuffleDrawer from "@/ui/components/ShuffleDrawer";
@@ -49,12 +51,13 @@ import TextDrawer from "@/ui/components/TextDrawer";
 import Timeline from "@/ui/components/Timeline";
 import { useMediaInfo } from "@/ui/hooks/useMediaInfo";
 
-/** Stage 06 tool row: each tool opens a bottom drawer. */
+/** Stage 06 tool row: each tool opens a bottom drawer (P2-M9 adds Details). */
 const TOOLS = [
   { id: "style", label: "Style", icon: Palette },
   { id: "shuffle", label: "Shuffle", icon: Shuffle },
   { id: "music", label: "Music", icon: MusicIcon },
   { id: "sound", label: "Sound", icon: Volume2 },
+  { id: "details", label: "Details", icon: FileText },
   { id: "text", label: "Text", icon: Type },
   { id: "canvas", label: "Canvas", icon: Frame },
   { id: "effects", label: "Effects", icon: Sparkles },
@@ -98,6 +101,8 @@ const EditorScreen = () => {
   const [canvasOpen, setCanvasOpen] = useState(false);
   const [effectsOpen, setEffectsOpen] = useState(false);
   const [speedOpen, setSpeedOpen] = useState(false);
+  // P2-M9: the Details sheet (title / subtitle / CTA / logo).
+  const [detailsOpen, setDetailsOpen] = useState(false);
   // M9: the selected slot index — the panel shows it, the timeline shows
   // its trim handles. UI-only state, so it lives here, not in the store.
   const [selected, setSelected] = useState<number | null>(null);
@@ -150,6 +155,9 @@ const EditorScreen = () => {
     } else if (id === "sound") {
       pause();
       setSoundOpen(true);
+    } else if (id === "details") {
+      pause();
+      setDetailsOpen(true);
     } else if (id === "text") {
       pause();
       setTextOpen(true);
@@ -323,10 +331,10 @@ const EditorScreen = () => {
           )}
 
           {/* Tool row (Stage 06): Music is live (M5); Style and Shuffle joined
-              in M8; the rest arrive with M9. */}
+              in M8; Details (P2-M9) makes nine buttons — grid-cols follows. */}
           <div
             data-testid="tool-row"
-            className="grid grid-cols-8 gap-1 px-2 pb-1"
+            className="grid grid-cols-9 gap-1 px-2 pb-1"
           >
             {TOOLS.map(({ id, label, icon: Icon }) => (
               <button
@@ -350,6 +358,7 @@ const EditorScreen = () => {
       {styleOpen && <StyleDrawer onClose={() => setStyleOpen(false)} />}
       {shuffleOpen && <ShuffleDrawer onClose={() => setShuffleOpen(false)} />}
       {soundOpen && <SoundDrawer onClose={() => setSoundOpen(false)} />}
+      {detailsOpen && <DetailsDrawer onClose={() => setDetailsOpen(false)} />}
       {textOpen && <TextDrawer onClose={() => setTextOpen(false)} />}
       {canvasOpen && <CanvasDrawer onClose={() => setCanvasOpen(false)} />}
       {effectsOpen && <EffectsDrawer onClose={() => setEffectsOpen(false)} />}

@@ -97,6 +97,9 @@ const textItemSchema = z.object({
   position: z.object({ x: z.number(), y: z.number() }),
   fontId: z.string(),
   color: z.string(),
+  // P2-M9: the planner's own items are tagged; absent = the user's title
+  // (old drafts predate the tag and read as manual — no migration needed).
+  origin: z.literal("plan").optional(),
 });
 
 const projectSchema = z.object({

@@ -22,6 +22,7 @@ import { config } from "@/config";
 import type { Project } from "@/engine/types";
 import { exportRelativePath, removeOpfsFile } from "@/storage/opfs";
 import { exportFrameCount, exportFrameTime } from "./exportSchedule";
+import { loadLogo } from "./logoCache";
 import type { PoolItem } from "./mediaPool";
 import {
   activeSlotIndex,
@@ -76,6 +77,11 @@ export async function exportProject(request: ExportRequest): Promise<void> {
     // between renders (the preview never reads, so it keeps the fast default).
     preserveDrawingBuffer: true,
   });
+
+  // P2-M9: decode the Details logo once, BEFORE the walk — every end-card
+  // frame then draws the same bytes the preview showed (parity), and a slow
+  // OPFS read can never miss the card's first frames.
+  await loadLogo(project.details.logoMediaId);
 
   // A stable 2D canvas the encoder samples from: WebGL contents are only
   // guaranteed readable right after a render, so every frame is copied here

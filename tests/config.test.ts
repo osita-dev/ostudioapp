@@ -277,4 +277,25 @@ describe("config: values from the brief", () => {
     expect(config.history.limit).toBeGreaterThan(0);
     expect(Number.isInteger(config.history.limit)).toBe(true);
   });
+
+  it("P2-M9: kinetic tiers ascend with energy; the end card's rows and logo box fit", () => {
+    const tiers = config.text.kinetic.tiers;
+    expect(config.text.kinetic.enabled).toBe(true);
+    expect(config.text.kinetic.maxWords).toBeGreaterThan(0);
+    expect(tiers.map((tier) => tier.beatsPerWord)).toEqual([4, 2, 1]);
+    expect(tiers.map((tier) => tier.animation)).toEqual(["typewriter", "slide", "pop"]);
+    // Energy scales intensity: the last tier whose minEnergy clears wins.
+    for (let i = 1; i < tiers.length; i += 1) {
+      expect(tiers[i].minEnergy).toBeGreaterThan(tiers[i - 1].minEnergy);
+    }
+    expect(config.text.endCard.enabled).toBe(true);
+    expect(config.text.endCard.maxSec).toBeGreaterThan(0);
+    expect(config.text.endCard.fallbackSec).toBeGreaterThan(0);
+    // Layout sanity: the logo box (centred at logo.y) never reaches the title row.
+    expect(config.text.endCard.logo.heightRatio / 2).toBeLessThan(config.text.endCard.logo.y);
+    expect(config.text.endCard.logo.y + config.text.endCard.logo.heightRatio / 2).toBeLessThan(
+      config.text.endCard.title.y,
+    );
+    expect(config.text.endCard.title.y).toBeLessThan(config.text.endCard.cta.y);
+  });
 });

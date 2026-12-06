@@ -30,7 +30,8 @@ import { activeHits, evaluateHit } from "@/presets/hits";
 import { resolveCamera, resolveEffect, resolveLook, resolveTransition } from "@/presets/registry";
 import { projectLook, type GradeValues } from "@/presets/looks";
 import { glitchFragment, gradeFragment, vignetteFragment } from "./effectShaders";
-import { activeTexts, drawTextLayer } from "./textLayer";
+import { ensureLogo } from "./logoCache";
+import { activeTexts, drawTextLayer, logoActive } from "./textLayer";
 import { activeSlotIndex, transitionOverlap } from "./timeline";
 
 /** What the stage reads from a texture provider — MediaPool or ExportTextures. */
@@ -338,9 +339,14 @@ export async function createStage(
     layer.filters = filters.length > 0 ? filters : null;
   };
 
-  /** Upload the text layer for this frame (or hide it when nothing shows). */
+  /**
+   * Upload the text layer for this frame (or hide it when nothing shows).
+   * P2-M9: a logo-only end card counts as "something shows" — logoActive
+   * mirrors the planner's rules — and every frame with a logo kicks its
+   * one-time decode (fire and forget; the export awaits it before its walk).
+   */
   const drawText = (project: Project, time: number): void => {
-    if (activeTexts(project.text, time).length === 0) {
+    if (!logoActive(project, time) && activeTexts(project.text, time).length === 0) {
       textSprite.visible = false;
       return;
     }
@@ -350,6 +356,7 @@ export async function createStage(
       textSprite.visible = false;
       return;
     }
+    if (project.details.logoMediaId) ensureLogo(project.details.logoMediaId);
     drawTextLayer(context, project, time, width, height);
     texture.source.update(); // canvas pixels changed → re-upload this frame
     textSprite.visible = true;

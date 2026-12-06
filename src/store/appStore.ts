@@ -42,6 +42,7 @@ import {
   type LockedSlot,
 } from "@/engine/build";
 import { getRecipe } from "@/engine/recipes";
+import { planText } from "@/engine/textPlan";
 import {
   appendSlots,
   applyTrim,
@@ -60,6 +61,7 @@ import { DEFAULT_STYLE_ID, getStyle } from "@/engine/styles";
 import type {
   AnalysisWindow,
   BeatMap,
+  Details,
   MediaAnalysis,
   MixSettings,
   PresetRef,
@@ -234,6 +236,15 @@ interface AppState {
   updateText(id: string, patch: Partial<Omit<TextItem, "id">>): void;
   removeText(id: string): void;
 
+  /**
+   * P2-M9 Details sheet: commit a patch (undefined clears a key) — one
+   * undo step — and re-plan the engine's text from the new Details. The
+   * user's own Text-drawer titles are kept verbatim.
+   */
+  setDetails(patch: Partial<Details>): void;
+  /** P2-M9: import/clear the Details logo (a photo file, or null to remove). */
+  setLogo(file: File | null): Promise<{ ok: boolean; reason?: string }>;
+
   /** M12 (FR-24): the Canvas drawer's ratio — recomputes every slot fill. */
   setCanvas(ratioId: string): Promise<void>;
 
@@ -364,15 +375,28 @@ function locksFrom(project: Project): Map<number, LockedSlot> {
 }
 
 /**
+ * P2-M9: a rebuild re-derives the planner's items from Details (they follow
+ * the recipe and the seed) but keeps the user's own Text-drawer titles
+ * verbatim — the two sets are told apart by TextItem.origin, so shuffle,
+ * style and music re-snap never eat a manual title and never carry a stale
+ * planned word.
+ */
+function manualText(items: readonly TextItem[]): TextItem[] {
+  return items.filter((item) => item.origin !== "plan");
+}
+
+/**
  * A rebuilt edit (M8 shuffle / style change) keeps what the user owns: mix,
- * text, name and the attached track — the engine step re-rolls everything
- * else (Stage 09 step 7: the action reruns the engine for its slots).
+ * manual text, name and the attached track — the engine step re-rolls
+ * everything else (Stage 09 step 7: the action reruns the engine for its
+ * slots). The rebuilt project already carries the freshly planned text and
+ * the Details from buildInputs (P2-M9).
  */
 function carryOver(rebuilt: Project, active: Project): Project {
   return {
     ...rebuilt,
     mix: active.mix,
-    text: active.text,
+    text: [...manualText(active.text), ...rebuilt.text],
     name: active.name,
     ...(active.music ? { music: active.music } : {}),
   };
@@ -445,7 +469,8 @@ function resnapProject(
   const merged = {
     ...rebuilt,
     mix,
-    text: activeProject.text,
+    // P2-M9: the re-plan lands with the new beats; manual titles ride along.
+    text: [...manualText(activeProject.text), ...rebuilt.text],
     name: activeProject.name,
   };
   return music ? { ...merged, music } : merged;
@@ -550,6 +575,9 @@ async function restoreProject(project: Project): Promise<boolean> {
       recipeReason: project.resolved?.reason,
       flavorId: project.flavorId,
       energy: project.energy,
+      // P2-M9: Details ride along so a reopened draft re-plans text on the
+      // next shuffle / style change exactly like the session that saved it.
+      details: project.details,
     };
 
     useAppStore.setState({
@@ -1215,6 +1243,79 @@ export const useAppStore = create<AppState>((set, get) => ({
     const text = activeProject.text.filter((item) => item.id !== id);
     if (text.length === activeProject.text.length) return;
     set((state) => ({ ...withHistory(state), activeProject: { ...activeProject, text } }));
+  },
+
+  setDetails: (patch) => {
+    const { activeProject, buildInputs, beatMap } = get();
+    if (!activeProject) return;
+    // Merge the patch; an explicit undefined clears the key (the sheet's
+    // Remove logo, an emptied field).
+    const details: Details = { ...activeProject.details };
+    for (const key of ["title", "subtitle", "cta", "logoMediaId"] as const) {
+      if (!(key in patch)) continue;
+      const value = patch[key];
+      if (value === undefined) delete details[key];
+      else details[key] = value;
+    }
+    // Picking what is already set spends no undo step (M8's setMix rule).
+    if (JSON.stringify(details) === JSON.stringify(activeProject.details)) return;
+
+    // Stage 09 step 6, the store's half: re-plan from the same inputs the
+    // builder reads (grid the edit is cut to, stored sections, resolved
+    // recipe) WITHOUT rebuilding — a Details edit never moves a slot. Empty
+    // fields plan to nothing: nothing is invented (addendum ER-12).
+    let planned: TextItem[] = [];
+    const recipe = activeProject.resolved
+      ? getRecipe(activeProject.resolved.recipeId)
+      : null;
+    if (recipe && buildInputs) {
+      const target = resolveTargetLength(buildInputs.media, buildInputs.length);
+      const grid = makeGrid(
+        getStyle(activeProject.style),
+        target,
+        beatMap ?? buildInputs.beatMap ?? null,
+        recipe.fallbackBpm,
+      );
+      planned = planText({
+        details,
+        recipe,
+        energy: activeProject.energy,
+        grid,
+        sections: activeProject.sections,
+        duration: target,
+        seed: activeProject.seed,
+      });
+    }
+
+    const text = [...manualText(activeProject.text), ...planned];
+    set((state) => ({
+      ...withHistory(state),
+      activeProject: { ...activeProject, details, text },
+      // Later shuffles / style changes re-plan from the same sheet (P2-M9).
+      buildInputs: buildInputs ? { ...buildInputs, details } : buildInputs,
+    }));
+  },
+
+  setLogo: async (file) => {
+    const { activeProject } = get();
+    if (!activeProject) return { ok: false, reason: "Nothing is open." };
+    if (!file) {
+      if (activeProject.details.logoMediaId) get().setDetails({ logoMediaId: undefined });
+      return { ok: true };
+    }
+    // The logo is an image, never footage: it is not added to the batch,
+    // the slots or the pool — the end card reads it through the logo cache.
+    if (kindFromFile(file.name, file.type) !== "photo") {
+      return { ok: false, reason: "Pick an image file (PNG, JPG or WebP)." };
+    }
+    let item: MediaItem;
+    try {
+      item = await importFile(file);
+    } catch (error) {
+      return { ok: false, reason: reasonOf(error) };
+    }
+    get().setDetails({ logoMediaId: item.id });
+    return { ok: true };
   },
 
   setCanvas: async (ratioId) => {

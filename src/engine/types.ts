@@ -229,6 +229,13 @@ export interface TextItem {
   position: { x: number; y: number };
   fontId: string;
   color: string;
+  /**
+   * P2-M9: `"plan"` marks an item the text planner derived from Details
+   * (addendum "Kinetic text and end card"). Absent = the user's own title
+   * from the Text drawer. Rebuilds re-plan the engine's items and keep the
+   * user's verbatim — the one place the two sets are told apart.
+   */
+  origin?: "plan";
 }
 
 /**
