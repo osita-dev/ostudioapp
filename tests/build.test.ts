@@ -8,6 +8,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { config } from "../src/config";
+import { planArc } from "../src/engine/arc";
 import {
   buildProject,
   findBestParts,
@@ -16,9 +17,11 @@ import {
   type BuildInputs,
   type BuildMediaInput,
 } from "../src/engine/build";
+import { buildCutList, type CutPoint } from "../src/engine/cutList";
 import { autoSeconds } from "../src/engine/fitting";
+import { getRecipe } from "../src/engine/recipes";
 import { getStyle } from "../src/engine/styles";
-import type { BeatMap, MediaAnalysis, StylePreset } from "../src/engine/types";
+import type { BeatMap, MediaAnalysis, OnsetEvent, StylePreset } from "../src/engine/types";
 
 const photo = (id: string, width = 1080, height = 1920): BuildMediaInput => ({
   id,
@@ -365,5 +368,78 @@ describe("music and length (Flow G data)", () => {
       autoSeconds(media),
     );
     expect(resolveTargetLength(media, { targetLength: 45, fitMode: "fit" })).toBe(45);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// P2-M7: cut mode — the slots ARE the cut gaps (§3/§5)
+// ---------------------------------------------------------------------------
+
+describe("cut mode (P2-M7): slots are built from the cuts", () => {
+  const style = getStyle("energetic");
+  const recipe = getRecipe("hype")!;
+  const target = 30;
+  const energy = 50;
+  // Tiered onsets every 1.5 s: alternating Tier-1 (bass) and Tier-2 entries.
+  const cutEvents: OnsetEvent[] = Array.from({ length: 20 }, (_, k) => ({
+    t: Math.round((0.55 + k * 1.5) * 1e6) / 1e6,
+    band: k % 2 === 0 ? "low" : "mid",
+    strength: k % 2 === 0 ? 0.7 : 0.2,
+    tier: k % 2 === 0 ? 1 : 2,
+  }));
+  const cutBeatMap = (): BeatMap => ({ ...beatMapOf(120, 0, 60), events: cutEvents });
+  // Pool comfortably over planCount (cuts + 1) so nothing absorbs the tail.
+  const cutMedia = Array.from({ length: 80 }, (_, i) => video(`c${i}`, 30));
+  const cutInputs = (over: Partial<BuildInputs> = {}): BuildInputs =>
+    baseInputs(cutMedia, {
+      recipeId: "hype",
+      style,
+      energy,
+      length: { targetLength: target, fitMode: "best" },
+      beatMap: cutBeatMap(),
+      ...over,
+    });
+
+  // The same derivation the builder runs, in the same order (mirror — §5).
+  const expectedCuts = (): CutPoint[] => {
+    const grid = makeGrid(style, target, cutBeatMap(), recipe.fallbackBpm);
+    const arc = planArc({ recipe, duration: target, energy, drop: grid.drops[0] ?? null, grid });
+    return buildCutList({
+      sections: arc.sections,
+      target,
+      grid,
+      events: cutEvents,
+      recipe,
+      energy,
+      drop: arc.drop,
+    });
+  };
+
+  it("cuts exist and every slot start after 0 is exactly one of them", () => {
+    const cuts = expectedCuts();
+    expect(cuts.length).toBeGreaterThan(5);
+    const project = buildProject(cutInputs());
+    expect(project.slots.map((s) => s.start)).toEqual([0, ...cuts.map((c) => c.t)]);
+    expect(project.slots).toHaveLength(cuts.length + 1);
+    // The gaps tile the target: no remainder, nothing past the end.
+    expect(sumDurations(project)).toBeCloseTo(target, 6);
+    const last = project.slots[project.slots.length - 1];
+    expect(last.start + last.duration).toBeCloseTo(target, 6);
+  });
+
+  it("same seed → identical build; another seed moves clips but never a cut", () => {
+    expect(buildProject(cutInputs({ seed: 7 }))).toEqual(buildProject(cutInputs({ seed: 7 })));
+    const one = buildProject(cutInputs({ seed: 1 }));
+    const two = buildProject(cutInputs({ seed: 2 }));
+    expect(two.slots.map((s) => s.start)).toEqual(one.slots.map((s) => s.start));
+    expect(two.slots.map((s) => s.duration)).toEqual(one.slots.map((s) => s.duration));
+  });
+
+  it("a BeatMap without tiered onsets stays on the legacy walk (gate)", () => {
+    const legacy = buildProject(cutInputs({ beatMap: beatMapOf(120, 0, 60) }));
+    expect(legacy.slots.map((s) => s.start)).not.toEqual([
+      0,
+      ...expectedCuts().map((c) => c.t),
+    ]);
   });
 });

@@ -2,6 +2,50 @@
 
 All notable changes to O Studio, newest first. Format follows Keep a Changelog loosely.
 
+## [0.19.0] — 2026-12-06 — P2-M7 Cut-based engine: three-band onsets, cut list, slots from cuts
+
+### Added
+
+- **Three-band onset model** (`analysis/beats.ts`): the detector now splits
+  the signal into low (≤150 Hz), mid (150 Hz–2 kHz) and high (>2 kHz) bands, peak-
+  normalises each curve, and merges band onsets within `onsetMergeSec` into one Tiered
+  event (`OnsetEvent`: time, band, strength, tier). A merged event prefers the bass band
+  when its flux reaches `bandWinRatio` of the strongest band — so a kick's mid-band
+  leakage cannot steal the label — and the speech guard demotes mid-dominant voice
+  transients to Tier 3 markers (never cuts). Tiers: 1 = bass hit, 2 = groove, 3 = marker.
+- **Cut list** (`engine/cutList.ts`, pure): every interior section boundary is a cut;
+  hard sections (recipe `cutRatio` × hook/build/peak/body) choose Tier-1/Tier-2 onsets by
+  the recipe ratio, gated by the section's planned cut count and the energy-scaled minimum
+  gap, then promote Tier 2 when bass is scarce; grid-driven sections follow their cut
+  pattern with bass only for impacts (`impactMinStrength`, snap within half a beat or a
+  gap-gated add); burst sections keep their 3–8 frame slices (the gated hold exception);
+  repair passes enforce the minimum gap (drop/burst exempt), split over-long gaps at a
+  Tier-2 onset with lead or the grid beat nearest the midpoint, and normalise the final
+  slot to the holds window. `cutLeadFrames` puts the cut one frame ahead of the sound.
+- **Slots from cuts** (`engine/build.ts`): with a recipe + arc + tiered `events` the
+  builder derives the cut list first and slots become `[cut, next cut)` — planCount from
+  the cuts, fill replaced by seeded media assignment (capture order per recipe default,
+  locks, window shuffle), photo gaps longer than the hold split at the Tier-2 onset
+  inside them, tail absorbed to the target; no usable onsets anywhere falls back to the
+  grid exactly as before. **Event-less (pre-P2-M7) BeatMaps keep the legacy walk** —
+  re-attach the track to gain cut mode.
+- **Hit tiers** (`engine/hits.ts`): a slot starting on an onset cut only takes rules that
+  fit its tier — Tier 1 → heavy rules, Tier 2 → light rules, empty filtered pool → no
+  hit there; forced hits (hook window, drop composition) are exempt.
+- **Synthetic percussion fixtures** (`tests/helpers/kickTrack.ts`): periodic kicks with
+  hats, a three-hit drop `[6, 7.6, 9]` s, and continuous speech-band tones — no
+  copyrighted music in the repo; the owner tests their own tracks locally.
+
+### Changed
+
+- `BeatMap` carries `events?: OnsetEvent[]` (empty on cached pre-P2-M7 maps);
+  `Recipe.cutRatio` added to the four fast recipes (Hype 90/10, Promo 75/25, Party 60/40,
+  Fashion 70/30 — others stay grid-driven).
+- Fixed the stale cross-reference `engine/types.ts` (`P2-M9` → `P2-M10`, the UI
+  milestone renumbered on 2026-12-06).
+
+Verification: lint 0 · tsc 0 · unit 339/339 (27 files) · build 0 · e2e 39/39.
+
 ## [0.18.0] — 2026-12-06 — P2-M6 Remaining v1 recipes: sound mappings, exact shares, M18 checks
 
 ### Added

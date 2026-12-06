@@ -37,6 +37,14 @@ export interface HitPlanInput {
   drop?: number | null;
   energy: number;
   seed: number;
+  /**
+   * P2-M7: slot starts that begin on an onset-derived cut (cutTiers). Tier 1
+   * = bass hit -> heavy rules only, Tier 2 -> light rules only, and an empty
+   * filtered pool means no hit there. Forced hits (drop composition, hook
+   * window) are exempt; grid/burst slots carry no tier and keep the usual
+   * behavior. Absent for every pre-P2-M7 build.
+   */
+  onsetTiers?: ReadonlyMap<number, 1 | 2>;
 }
 
 interface Pending {
@@ -91,6 +99,23 @@ export function planHits(input: HitPlanInput): Hit[] {
   const cfg = config.planner.hits;
   const intensity = r6(lerp(cfg.energyIntensityAt0, cfg.energyIntensityAt100, energy));
 
+  // P2-M7 tier constraints: slots starting on an onset cut only take rules
+  // that fit the onset's tier (tolerant match — placement accumulates six-
+  // decimal durations, so a slot start can drift under 1e-3 from the cut).
+  const tiers = input.onsetTiers ?? null;
+  const rulesFor = (t: number): readonly HitRule[] => {
+    if (tiers == null) return recipe.hits;
+    let tier: 1 | 2 | null = null;
+    for (const [key, value] of tiers) {
+      if (Math.abs(key - t) <= 1e-3) {
+        tier = value;
+        break;
+      }
+    }
+    if (tier == null) return recipe.hits;
+    return recipe.hits.filter((rule) => (tier === 1 ? rule.heavy : !rule.heavy));
+  };
+
   // Candidate cuts: every slot boundary after t=0 (the timeline's own start
   // is not a cut). Sections own the cuts inside their half-open range.
   const cuts = slots.map((s) => s.start).filter((t) => t > EPS).sort((a, b) => a - b);
@@ -111,7 +136,7 @@ export function planHits(input: HitPlanInput): Hit[] {
     if (dropActive && forcedInSec > 0) reserved.add(r6(drop));
     const selectable = secCuts.filter((t) => !reserved.has(r6(t)));
     for (const t of sampleTimes(selectable, target, rng)) {
-      const rule = pickType(recipe.hits, rng, null);
+      const rule = pickType(rulesFor(t), rng, null);
       if (rule) pending.push({ time: t, rule, forced: false, silent: false });
     }
   }
@@ -160,10 +185,10 @@ export function planHits(input: HitPlanInput): Hit[] {
     const cur = pending[i] as Pending;
     if (prev.rule.type !== cur.rule.type) continue;
     if (!cur.forced) {
-      const rule = pickType(recipe.hits, rng, prev.rule.type);
+      const rule = pickType(rulesFor(cur.time), rng, prev.rule.type);
       if (rule) cur.rule = rule;
     } else if (!prev.forced) {
-      const rule = pickType(recipe.hits, rng, cur.rule.type);
+      const rule = pickType(rulesFor(prev.time), rng, cur.rule.type);
       if (rule) prev.rule = rule;
     }
   }

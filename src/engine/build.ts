@@ -21,6 +21,7 @@
 import { config } from "@/config";
 import { planArc, sectionAt, storedSections, type ArcPlan } from "./arc";
 import { cutPace, videoFloorSec } from "./cutPatterns";
+import { buildCutList, cutTiers, leadSec, type CutPoint } from "./cutList";
 import { autoSeconds, type LengthChoice } from "./fitting";
 import { planHits } from "./hits";
 import { autoPick, getRecipe } from "./recipes";
@@ -33,6 +34,7 @@ import type {
   BeatRole,
   Hit,
   MediaAnalysis,
+  OnsetEvent,
   PresetRef,
   Project,
   Recipe,
@@ -280,11 +282,26 @@ export function buildProject(inputs: BuildInputs, parts?: BuildParts): Project {
     ? planArc({ recipe, duration: target, energy, drop: grid.drops[0] ?? null, grid })
     : null;
 
+  // P2-M7 cut mode: with a recipe, an arc plan AND tiered onsets the slots
+  // become cut-defined (§3) — the cut list is derived first and the walk,
+  // fill and remap below are replaced by media assignment. The gate keeps
+  // every legacy BeatMap (no `events`) and every no-music build on the
+  // Phase 1 / P2-M4 path unchanged.
+  const events: OnsetEvent[] = inputs.beatMap?.events ?? [];
+  const cutMode = recipe !== null && arc !== null && events.length > 0;
+  const cuts: CutPoint[] =
+    cutMode && recipe !== null && arc !== null
+      ? buildCutList({ sections: arc.sections, target, grid, events, recipe, energy, drop: arc.drop })
+      : [];
+
   // Stage 07: the number of slots comes from length divided by pacing
-  // (the style's average beats per slot × the beat length).
+  // (the style's average beats per slot × the beat length); cut mode aims
+  // from the cuts available in [0, target] (§5: planCount from the cuts).
   const [minBeats, maxBeats] = style.beatsPerSlot.normal;
   const avgBeats = (minBeats + maxBeats) / 2;
-  const planCount = Math.max(1, Math.round(target / (avgBeats * grid.beatSec)));
+  const planCount = cutMode
+    ? Math.max(1, cuts.length + 1)
+    : Math.max(1, Math.round(target / (avgBeats * grid.beatSec)));
 
   // Selection: Stage 07 "more items than slots: keep the highest-scoring
   // items". Photos are never scored, so stable ties keep capture order.
@@ -317,105 +334,26 @@ export function buildProject(inputs: BuildInputs, parts?: BuildParts): Project {
     cutProgress: new Map(),
   };
 
-  // Walk: place items in capture order until another comfortable slot would
-  // pass the target. "reuse" keeps cycling items with alternative windows.
-  ctx.cutProgress = new Map(); // fresh per walk (accelerating counts start at 0)
-  const base: Placement[] = [];
-  {
-    const instanceCount = new Map<string, number>();
-    let cursor = 0;
-    let pointer = 0;
-    for (;;) {
-      let item: BuildMediaInput;
-      if (pointer < selected.length) {
-        item = selected[pointer] as BuildMediaInput;
-      } else if (fitMode === "reuse" && selected.length > 0) {
-        item = selected[(pointer - selected.length) % selected.length] as BuildMediaInput;
-      } else {
-        break;
-      }
-      const remaining = fitMode === "all" ? Number.POSITIVE_INFINITY : target - cursor;
-      const placement = placeItem(item, cursor, remaining, ctx, instanceCount);
-      if (!placement) break;
-      pointer += 1;
-      base.push(placement);
-      cursor = r6(cursor + placement.duration);
-    }
-  }
-
-  // M8 (Stage 07 "Shuffle"): a new seed re-runs the steps for unlocked slots
-  // only — locked slots keep their clip, trimmed part and duration (FR-16),
-  // and random order permutes the rest with the seed while locked slots hold
-  // their positions (FR-18). Without locks and with capture order kept (the
-  // first build and the keep-order shuffle), the walk above is final.
+  // M8 (Stage 07 "Shuffle") — the controls both placement paths share:
+  // locked slots keep their clip, trimmed part and their position (FR-16/18).
   const locks = inputs.locks ?? new Map<number, LockedSlot>();
   // FR-18 default stays capture order; a recipe's own default (Stage 05
   // "capture order by default" for Party/Event/Showcase/Slideshow) wins
   // when the input says nothing — Hype and friends randomize (P2-M5).
   const keepOrder = inputs.keepOrder ?? recipe?.keepOrderDefault ?? true;
-  const placed =
-    locks.size > 0 || !keepOrder ? remapPlacements(base, locks, keepOrder, items, ctx) : base;
 
-  // Fill (Stage 07): extend holds beat-by-beat toward the target inside each
-  // item's comfortable maximum, then absorb the sub-beat tail into the last
-  // slot (no cut follows it, so the grid holds). A locked slot never grows —
-  // the lock pins its duration (FR-16). Stops short when the footage
-  // simply cannot fill the target — the length sheet already warned.
-  // P2-M4: with an arc plan, growth never crosses a section boundary and
-  // never stretches a burst section (frame-locked cuts stay frame-locked).
-  const slotStarts = (): number[] => {
-    const starts: number[] = [];
-    let s = 0;
-    for (const p of placed) {
-      starts.push(s);
-      s = r6(s + p.duration);
-    }
-    return starts;
-  };
-  const sectionRoom = (start: number, duration: number): number => {
-    if (!arc) return Number.POSITIVE_INFINITY;
-    const section = sectionAt(arc.sections, start);
-    if (!section) return Number.POSITIVE_INFINITY;
-    if (section.cutPattern === "burst") return 0; // no growth inside bursts
-    return Math.max(0, section.end - start - duration);
-  };
-
-  const total = () => placed.reduce((sum, p) => r6(sum + p.duration), 0);
-  let deficit = r6(target - total());
-  while (deficit >= grid.beatSec - EPS) {
-    let extended = false;
-    let start = 0;
-    for (const p of placed) {
-      const room = sectionRoom(start, p.duration);
-      if (
-        !p.locked &&
-        headroom(p) >= grid.beatSec - EPS &&
-        room >= grid.beatSec - EPS
-      ) {
-        p.duration = r6(p.duration + grid.beatSec);
-        deficit = r6(deficit - grid.beatSec);
-        extended = true;
-        if (deficit < grid.beatSec - EPS) break;
-      }
-      start = r6(start + p.duration);
-    }
-    if (!extended) break;
-  }
-  if (deficit > EPS && placed.length > 0) {
-    // The tail goes into the last slot with room; locked ones are skipped so
-    // pinned durations hold, and arc-boundary slots stay in their section.
-    const starts = slotStarts();
-    for (let i = placed.length - 1; i >= 0; i -= 1) {
-      const p = placed[i] as Placement;
-      if (p.locked) continue;
-      const room = Math.min(headroom(p), sectionRoom(starts[i] as number, p.duration));
-      if (room > EPS) {
-        const add = Math.min(room, deficit);
-        p.duration = r6(p.duration + add);
-        deficit = r6(deficit - add);
-      }
-      break;
-    }
+  // P2-M7: cut mode replaces walk + fill + remap with media assignment — the
+  // cut gaps ARE the slots (§3/§5). The legacy path below keeps every build
+  // without tiered onsets (and every BeatMap stored before P2-M7) unchanged.
+  let placed: Placement[];
+  let splitCuts: CutPoint[] = [];
+  if (cutMode) {
+    ctx.cutProgress = new Map();
+    const result = placeFromCuts({ cuts, events, selected, items, locks, keepOrder, target, ctx });
+    placed = result.placements;
+    splitCuts = result.splitCuts;
+  } else {
+    placed = walkAndFill(selected, items, ctx, locks, keepOrder, target, fitMode, grid, arc);
   }
 
   // Start times are cumulative; every duration is a whole number of beats
@@ -541,6 +479,9 @@ export function buildProject(inputs: BuildInputs, parts?: BuildParts): Project {
           drop: arc.drop,
           energy,
           seed,
+          // P2-M7: slots starting on an onset cut obey its tier (tier 1 =
+          // heavy only, tier 2 = light only); photo splits carry tier 2 too.
+          ...(cutMode ? { onsetTiers: cutTiers([...cuts, ...splitCuts]) } : {}),
         })
       : [];
   if (arc) {
@@ -582,6 +523,120 @@ export function buildProject(inputs: BuildInputs, parts?: BuildParts): Project {
     sfx: compileSfx({ slots, hits }), // one compiled timeline: transitions + hits (P5, P2-M3)
     details: {}, // Details sheet untouched
   };
+}
+
+/**
+ * The legacy placement pipeline, byte-for-byte P2-M4: the Stage 07 walk, the
+ * M8 remap for locks/shuffle and the beat-granular fill. P2-M7 keeps it for
+ * every build without tiered onsets (cut mode calls `placeFromCuts` instead).
+ */
+function walkAndFill(
+  selected: readonly BuildMediaInput[],
+  items: readonly BuildMediaInput[],
+  ctx: PlaceCtx,
+  locks: ReadonlyMap<number, LockedSlot>,
+  keepOrder: boolean,
+  target: number,
+  fitMode: LengthChoice["fitMode"],
+  grid: BeatGrid,
+  arc: ArcPlan | null,
+): Placement[] {
+  // Walk: place items in capture order until another comfortable slot would
+  // pass the target. "reuse" keeps cycling items with alternative windows.
+  ctx.cutProgress = new Map(); // fresh per walk (accelerating counts start at 0)
+  const base: Placement[] = [];
+  {
+    const instanceCount = new Map<string, number>();
+    let cursor = 0;
+    let pointer = 0;
+    for (;;) {
+      let item: BuildMediaInput;
+      if (pointer < selected.length) {
+        item = selected[pointer] as BuildMediaInput;
+      } else if (fitMode === "reuse" && selected.length > 0) {
+        item = selected[(pointer - selected.length) % selected.length] as BuildMediaInput;
+      } else {
+        break;
+      }
+      const remaining = fitMode === "all" ? Number.POSITIVE_INFINITY : target - cursor;
+      const placement = placeItem(item, cursor, remaining, ctx, instanceCount);
+      if (!placement) break;
+      pointer += 1;
+      base.push(placement);
+      cursor = r6(cursor + placement.duration);
+    }
+  }
+
+  // M8 (Stage 07 "Shuffle"): a new seed re-runs the steps for unlocked slots
+  // only — locked slots keep their clip, trimmed part and duration (FR-16),
+  // and random order permutes the rest with the seed while locked slots hold
+  // their positions (FR-18). Without locks and with capture order kept (the
+  // first build and the keep-order shuffle), the walk above is final.
+  const placed =
+    locks.size > 0 || !keepOrder ? remapPlacements(base, locks, keepOrder, items, ctx) : base;
+
+  // Fill (Stage 07): extend holds beat-by-beat toward the target inside each
+  // item's comfortable maximum, then absorb the sub-beat tail into the last
+  // slot (no cut follows it, so the grid holds). A locked slot never grows —
+  // the lock pins its duration (FR-16). Stops short when the footage
+  // simply cannot fill the target — the length sheet already warned.
+  // P2-M4: with an arc plan, growth never crosses a section boundary and
+  // never stretches a burst section (frame-locked cuts stay frame-locked).
+  const slotStarts = (): number[] => {
+    const starts: number[] = [];
+    let s = 0;
+    for (const p of placed) {
+      starts.push(s);
+      s = r6(s + p.duration);
+    }
+    return starts;
+  };
+  const sectionRoom = (start: number, duration: number): number => {
+    if (!arc) return Number.POSITIVE_INFINITY;
+    const section = sectionAt(arc.sections, start);
+    if (!section) return Number.POSITIVE_INFINITY;
+    if (section.cutPattern === "burst") return 0; // no growth inside bursts
+    return Math.max(0, section.end - start - duration);
+  };
+
+  const total = () => placed.reduce((sum, p) => r6(sum + p.duration), 0);
+  let deficit = r6(target - total());
+  while (deficit >= grid.beatSec - EPS) {
+    let extended = false;
+    let start = 0;
+    for (const p of placed) {
+      const room = sectionRoom(start, p.duration);
+      if (
+        !p.locked &&
+        headroom(p) >= grid.beatSec - EPS &&
+        room >= grid.beatSec - EPS
+      ) {
+        p.duration = r6(p.duration + grid.beatSec);
+        deficit = r6(deficit - grid.beatSec);
+        extended = true;
+        if (deficit < grid.beatSec - EPS) break;
+      }
+      start = r6(start + p.duration);
+    }
+    if (!extended) break;
+  }
+  if (deficit > EPS && placed.length > 0) {
+    // The tail goes into the last slot with room; locked ones are skipped so
+    // pinned durations hold, and arc-boundary slots stay in their section.
+    const starts = slotStarts();
+    for (let i = placed.length - 1; i >= 0; i -= 1) {
+      const p = placed[i] as Placement;
+      if (p.locked) continue;
+      const room = Math.min(headroom(p), sectionRoom(starts[i] as number, p.duration));
+      if (room > EPS) {
+        const add = Math.min(room, deficit);
+        p.duration = r6(p.duration + add);
+        deficit = r6(deficit - add);
+      }
+      break;
+    }
+  }
+  return placed;
 }
 
 /** Everything one unlocked placement needs — the walk body's context. */
@@ -822,6 +877,311 @@ function remapPlacements(
   return out;
 }
 
+/** P2-M7: placements for one cut-mode pass, plus any assignment-time splits. */
+interface CutPlacementResult {
+  placements: Placement[];
+  /** Tier-2 cuts carved inside photo gaps (owner adjustment 1). */
+  splitCuts: CutPoint[];
+}
+
+/**
+ * P2-M7 media assignment (§3/§5): slot i spans [cut i, cut i+1) and the
+ * timeline is covered, not stretched —
+ *  - locks (FR-16) pin clip and trim while the cut gap owns the duration
+ *    (DEFAULT flag: a pin's own duration does not move the cut),
+ *  - FR-18 order permutes the unlocked positions among themselves,
+ *  - a photo gap longer than its hold first tries Tier-2 cuts inside it
+ *    (owner adjustment 1), stretching only where no onset qualifies,
+ *  - a video runs the §5 ladder: window slide → slow-down (capped at
+ *    cuts.minRate) → another covering clip from the pool → extreme
+ *    slow-down, never run dry,
+ *  - a short pool lets the last unlocked slot absorb toward the exact
+ *    target (§3 tail-to-target), capped by its comfortable hold.
+ * Deterministic: locks and the seed decide everything; no new randomness.
+ */
+function placeFromCuts(input: {
+  cuts: readonly CutPoint[];
+  events: readonly OnsetEvent[];
+  selected: readonly BuildMediaInput[];
+  items: readonly BuildMediaInput[];
+  locks: ReadonlyMap<number, LockedSlot>;
+  keepOrder: boolean;
+  target: number;
+  ctx: PlaceCtx;
+}): CutPlacementResult {
+  const { cuts, events, selected, items, locks, keepOrder, target, ctx } = input;
+  const byId = new Map(items.map((item) => [item.id, item]));
+
+  // The cut boundaries: slot i spans [bounds[i], bounds[i + 1]) (§3).
+  const bounds: number[] = [0];
+  for (const c of cuts) bounds.push(c.t);
+  bounds.push(target);
+  const cutCount = bounds.length - 1;
+
+  // Absolute locks can outlive the cut list (FR-16): a lock past the last
+  // cut extends the task list exactly like remapPlacements did.
+  let count = cutCount;
+  for (const index of locks.keys()) count = Math.max(count, index + 1);
+
+  interface Task {
+    pin: LockedSlot | null;
+    item: BuildMediaInput | null;
+  }
+  const tasks: Task[] = [];
+  for (let index = 0; index < count; index += 1) {
+    const pin = locks.get(index) ?? null;
+    const item = pin ? (byId.get(pin.mediaId) ?? null) : (selected[index] ?? null);
+    tasks.push({ pin, item });
+  }
+  // FR-18: random order permutes the unlocked clips among themselves; the
+  // locked positions are not in the pool, so they hold.
+  if (!keepOrder) {
+    const pool = tasks.filter((task) => task.pin === null && task.item !== null);
+    const clips = pool.map((task) => task.item as BuildMediaInput);
+    for (let i = clips.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(ctx.rng() * (i + 1));
+      const swap = clips[i] as BuildMediaInput;
+      clips[i] = clips[j] as BuildMediaInput;
+      clips[j] = swap;
+    }
+    pool.forEach((task, index) => {
+      task.item = clips[index] as BuildMediaInput;
+    });
+  }
+
+  const placements: Placement[] = [];
+  const splitCuts: CutPoint[] = [];
+  const instanceCount = new Map<string, number>();
+  const nextInstance = (item: BuildMediaInput): number => {
+    const instance = (instanceCount.get(item.id) ?? 0) + 1;
+    instanceCount.set(item.id, instance);
+    return instance;
+  };
+  const forcedSlow =
+    ctx.fitMode === "stretch" ? ctx.style.allowed.speed.find((ref) => ref.id === "slow") : undefined;
+  let cursor = 0;
+
+  for (let i = 0; i < tasks.length; i += 1) {
+    const task = tasks[i];
+    const start = r6(cursor);
+    if (task.pin) {
+      const item = task.item;
+      if (!item) continue; // pin references media this batch does not have
+      const duration = i < cutCount ? r6(bounds[i + 1] - start) : task.pin.duration;
+      placements.push(lockedPlacement(task.pin, item, duration));
+      cursor = r6(start + duration);
+      continue;
+    }
+    if (i >= cutCount) break; // a position past the cut list has no gap
+    if (task.item == null) break; // short pool: absorb toward the target below
+
+    const gap = r6(bounds[i + 1] - start);
+    const styleRef =
+      forcedSlow ??
+      (ctx.style.allowed.speed.length > 0
+        ? pick(ctx.rng, ctx.style.allowed.speed)
+        : ({ id: "normal" } as PresetRef));
+    const styleRate = refRate(styleRef);
+    let item = task.item;
+    let swapped = false;
+
+    for (;;) {
+      if (item.kind === "photo") {
+        // Owner adjustment 1: Tier-2 cut(s) inside a gap longer than the
+        // hold; stretch only where no onset qualifies.
+        const splits = photoPartStarts(events, start, gap);
+        let prev = start;
+        for (const p of [...splits, start + gap]) {
+          placements.push({
+            item,
+            instance: nextInstance(item),
+            duration: r6(p - prev),
+            window: null,
+            speed: { id: "normal" },
+          });
+          prev = p;
+        }
+        for (const p of splits) splitCuts.push({ t: p, source: "split", tier: 2 });
+        cursor = r6(start + gap);
+        break;
+      }
+
+      // Video: window slide → capped slow-down → another clip → extreme.
+      const instance = nextInstance(item);
+      let window = windowFor(
+        item,
+        instance,
+        ctx.analyses,
+        ctx.windows,
+        ctx.shuffleWindows ? ctx.rng : undefined,
+      );
+      let span = Math.max(window.end - window.start, 0);
+      let rate = span > EPS ? Math.min(styleRate, span / gap) : 1;
+      if (rate < config.cuts.minRate - EPS) {
+        const longest = longestWindow(item, window, ctx.analyses);
+        if (longest != null) {
+          window = longest;
+          span = Math.max(window.end - window.start, 0);
+          rate = span > EPS ? Math.min(styleRate, span / gap) : 1;
+        }
+      }
+      if (rate < config.cuts.minRate - EPS && !swapped) {
+        // §5 ladder 3: another clip from the pool that covers this gap.
+        const altIdx = findCoveringTask(tasks, i + 1, gap, ctx.analyses);
+        if (altIdx >= 0) {
+          const altTask = tasks[altIdx];
+          tasks[altIdx] = { pin: null, item };
+          task.item = altTask.item;
+          item = altTask.item as BuildMediaInput;
+          swapped = true;
+          continue; // re-assign the gap to the covering clip
+        }
+      }
+      // Ladder 4 (or a covering swap that is still short): extreme
+      // slow-down down to the window itself — never run dry.
+      if (rate < config.cuts.minRate - EPS) rate = span > EPS ? span / gap : 1;
+      placements.push({ item, instance, duration: gap, window, speed: speedRefFor(r6(rate)) });
+      cursor = r6(start + gap);
+      break;
+    }
+  }
+
+  // §3 tail-to-target: with a short pool the last unlocked slot absorbs the
+  // remainder — capped by its comfortable hold, so a footage shortfall keeps
+  // Phase 1's warning path instead of leaving an off-cut hole.
+  const shortfall = r6(target - cursor);
+  if (shortfall > EPS && placements.length > 0) {
+    for (let i = placements.length - 1; i >= 0; i -= 1) {
+      const p = placements[i] as Placement;
+      if (p.locked) continue;
+      const add = Math.min(headroom(p), shortfall);
+      if (add > EPS) {
+        p.duration = r6(p.duration + add);
+        cursor = r6(cursor + add);
+      }
+      break;
+    }
+  }
+
+  // FR-8 "all": the cuts cover [0, target]; whatever the pool still holds
+  // continues past the target with the style's own pacing (Phase 1 parity).
+  if (ctx.fitMode === "all") {
+    for (let k = count; k < selected.length; k += 1) {
+      const placement = placeItem(
+        selected[k] as BuildMediaInput,
+        cursor,
+        Number.POSITIVE_INFINITY,
+        ctx,
+        instanceCount,
+      );
+      if (!placement) break;
+      placements.push(placement);
+      cursor = r6(cursor + placement.duration);
+    }
+  }
+
+  return { placements, splitCuts };
+}
+
+/** A locked slot in cut mode: pin the clip and trim, let the gap time it. */
+function lockedPlacement(pin: LockedSlot, item: BuildMediaInput, duration: number): Placement {
+  const pinned = { sourceIn: pin.sourceIn, sourceOut: pin.sourceOut };
+  if (item.kind === "photo") {
+    return { item, instance: 1, duration, window: null, speed: pin.speed, locked: true, pinned };
+  }
+  const span = Math.max(pin.sourceOut - pin.sourceIn, 0);
+  const rate = r6(span > EPS && duration > EPS ? Math.min(refRate(pin.speed), span / duration) : 1);
+  return {
+    item,
+    instance: 1,
+    duration,
+    window: { start: pin.sourceIn, end: pin.sourceOut, score: 0 },
+    speed: speedRefFor(rate),
+    locked: true,
+    pinned,
+  };
+}
+
+/**
+ * Owner adjustment 1: the interior cut times that split a photo's long gap
+ * into hold-sized slots — the strongest Tier-2 onset in each
+ * [segStart + photo.min, min(segStart + photo.max, end - video.min)] window,
+ * engine lead applied; an empty window ends the chain (that part stretches).
+ * DEFAULT: split only while the remainder still exceeds photo.max.
+ */
+function photoPartStarts(events: readonly OnsetEvent[], start: number, gap: number): number[] {
+  const photoMax = config.holds.photo.max;
+  const videoMin = config.holds.video.min;
+  const lead = leadSec();
+  const end = start + gap;
+  const parts: number[] = [];
+  let segStart = start;
+  let guard = 8;
+  while (end - segStart > photoMax + EPS && guard-- > 0) {
+    const lo = segStart + config.holds.photo.min;
+    const hi = Math.min(segStart + photoMax, end - videoMin);
+    let best: number | null = null;
+    let bestStrength = -1;
+    for (const e of events) {
+      if (e.tier !== 2) continue;
+      const p = r6(e.t - lead);
+      if (p < lo - EPS || p > hi + EPS) continue;
+      if (e.strength > bestStrength) {
+        bestStrength = e.strength;
+        best = p;
+      }
+    }
+    if (best == null) break;
+    parts.push(best);
+    segStart = best;
+  }
+  return parts;
+}
+
+/** The clip's longest analysis window when it beats the current one (§5 slide). */
+function longestWindow(
+  item: BuildMediaInput,
+  current: AnalysisWindow,
+  analyses: ReadonlyMap<string, MediaAnalysis> | undefined,
+): AnalysisWindow | null {
+  const windows = analyses?.get(item.id)?.windows ?? [];
+  let best: AnalysisWindow | null = null;
+  for (const w of windows) {
+    if (w.end <= w.start) continue;
+    if (best == null || w.end - w.start > best.end - best.start) best = w;
+  }
+  if (best == null) return null;
+  const start = clamp(r6(best.start), 0, item.duration);
+  const end = clamp(r6(best.end), 0, item.duration);
+  if (end - start <= current.end - current.start) return null;
+  return { start, end, score: best.score };
+}
+
+/**
+ * §5 ladder 3: the next unlocked task whose clip can cover `gap` down to
+ * cuts.minRate (a photo always can), else -1.
+ */
+function findCoveringTask(
+  tasks: readonly { pin: LockedSlot | null; item: BuildMediaInput | null }[],
+  from: number,
+  gap: number,
+  analyses: ReadonlyMap<string, MediaAnalysis> | undefined,
+): number {
+  const need = gap * config.cuts.minRate;
+  for (let k = from; k < tasks.length; k += 1) {
+    const task = tasks[k];
+    if (task.pin != null || task.item == null) continue;
+    const cand = task.item;
+    if (cand.kind === "photo") return k;
+    let span = cand.duration > 0 ? cand.duration : 0; // no analysis: the whole clip
+    for (const w of analyses?.get(cand.id)?.windows ?? []) {
+      if (w.end - w.start > span) span = w.end - w.start;
+    }
+    if (span >= need) return k;
+  }
+  return -1;
+}
+
 /**
  * The source part a placement plays: the best window on first use, the next
  * best analysis windows as the item is reused (Stage 07 "reuse clips with
@@ -871,8 +1231,10 @@ function itemScore(item: BuildMediaInput, analyses?: ReadonlyMap<string, MediaAn
  * [cursor+lo, cursor+hi]. When the comfort window is narrower than the beat
  * spacing there is no grid point to take — honour the range off-grid for that
  * one cut; the following cuts re-align to the absolute grid.
+ * (P2-M7: exported for `engine/cutList.ts`, which snaps grid-driven section
+ * cuts through the very same function the walk uses.)
  */
-function snapEnd(grid: BeatGrid, cursor: number, lo: number, hi: number, desired: number): number {
+export function snapEnd(grid: BeatGrid, cursor: number, lo: number, hi: number, desired: number): number {
   const firstN = Math.ceil((cursor + lo - grid.origin) / grid.beatSec - EPS);
   const lastN = Math.floor((cursor + hi - grid.origin) / grid.beatSec + EPS);
   if (firstN <= lastN) {

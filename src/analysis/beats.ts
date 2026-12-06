@@ -7,11 +7,13 @@
  *
  * Pure maths over typed arrays: the worker streams decoded PCM into the
  * EnergyExtractor (workers have no AudioContext), and detectBeats runs on
- * the two energy curves. Nothing here touches DOM or IndexedDB, so the whole
- * detector unit-tests in node against synthesised tracks (Stage 14 rule 8).
+ * the energy curves — legacy kicks/BPM on the low band (P2-M7 adds the
+ * three-band model: mid/high curves, merged tiered events, speech guard).
+ * Nothing here touches DOM or IndexedDB, so the whole detector unit-tests
+ * in node against synthesised tracks (Stage 14 rule 8).
  */
 import { config } from "@/config";
-import type { BeatMap } from "@/engine/types";
+import type { BeatMap, OnsetBand, OnsetEvent } from "@/engine/types";
 
 /** Ids and plain data only (Stage 09 worker rules). */
 export interface BeatJob {
@@ -30,12 +32,22 @@ export interface BeatRunner {
   dispose(): void;
 }
 
-/** The two energy curves of one track, hop-sampled and normalised 0..1. */
+/** The energy curves of one track, hop-sampled and normalised 0..1. */
 export interface EnergyCurves {
   /** Low-passed (kick) band mean power per hop — drives onsets. */
   bass: Float32Array;
+  /** 150 Hz–highPassHz band mean power per hop (P2-M7's mid band). */
+  mid: Float32Array;
+  /** Above highPassHz mean power per hop (P2-M7's high band). */
+  high: Float32Array;
   /** Full-band mean power per hop — drives the curve and drops. */
   full: Float32Array;
+  /**
+   * Mid/full power ratio per hop, 0..1, on the RAW sums (the curves
+   * peak-normalise, the ratio must not). The speech guard reads it: sustained
+   * voice-band dominance marks speech so its onsets never drive cuts.
+   */
+  voice: Float32Array;
   hopSec: number;
 }
 
@@ -44,12 +56,16 @@ export interface BeatDetection {
   bpm: number;
   beats: number[];
   onsets: number[];
+  /** P2-M7: merged, tiered onsets of the three-band model (time-ordered). */
+  events: OnsetEvent[];
   drops: number[];
   energyCurve: number[];
 }
 
 interface HopBucket {
   bass: number;
+  mid: number;
+  high: number;
   full: number;
   frames: number;
 }
@@ -63,11 +79,16 @@ interface HopBucket {
 export class EnergyExtractor {
   private readonly hopSec = config.beats.hopSec;
   private readonly cutoffHz = config.beats.lowPassHz;
+  private readonly crossoverHz = config.beats.highPassHz;
   private readonly buckets = new Map<number, HopBucket>();
   private maxKey = -1;
   private sampleRate = 0;
   private lpCoeff = 0;
   private lpState = 0;
+  private lpState2 = 0;
+  private lp2kCoeff = 0;
+  private lp2kState = 0;
+  private lp2kState2 = 0;
 
   /** Add one decoded chunk of interleaved f32 PCM starting at `tStart`. */
   addInterleaved(data: Float32Array, channels: number, tStart: number, sampleRate: number): void {
@@ -77,6 +98,7 @@ export class EnergyExtractor {
     if (this.sampleRate === 0) {
       this.sampleRate = sampleRate;
       this.lpCoeff = 1 - Math.exp((-2 * Math.PI * this.cutoffHz) / sampleRate);
+      this.lp2kCoeff = 1 - Math.exp((-2 * Math.PI * this.crossoverHz) / sampleRate);
     }
 
     let key = Math.floor(tStart / this.hopSec);
@@ -101,33 +123,56 @@ export class EnergyExtractor {
         mono = sum / channels;
       }
 
+      // Three bands (P2-M7): the low band runs the 150 Hz cutoff through two
+      // poles (the steeper filter the owner approved — 12 dB/oct isolates
+      // kicks cleanly), the mid band is what sits between the two crossovers,
+      // and the high band is what the 2 kHz cutoff leaves above.
       this.lpState += this.lpCoeff * (mono - this.lpState);
+      this.lpState2 += this.lpCoeff * (this.lpState - this.lpState2);
+      this.lp2kState += this.lp2kCoeff * (mono - this.lp2kState);
+      this.lp2kState2 += this.lp2kCoeff * (this.lp2kState - this.lp2kState2);
+      const low = this.lpState2;
+      const mid = this.lp2kState2 - low;
+      const high = mono - this.lp2kState2;
+
       bucket.full += mono * mono;
-      bucket.bass += this.lpState * this.lpState;
+      bucket.bass += low * low;
+      bucket.mid += mid * mid;
+      bucket.high += high * high;
       bucket.frames += 1;
     }
   }
 
-  /** The finished curves, each normalised so its peak is 1. */
+  /** The finished curves, each power curve normalised so its peak is 1. */
   finish(): EnergyCurves {
     const count = Math.max(0, this.maxKey + 1);
     const bass = new Float32Array(count);
+    const mid = new Float32Array(count);
+    const high = new Float32Array(count);
     const full = new Float32Array(count);
+    const voice = new Float32Array(count);
     for (const [key, bucket] of this.buckets) {
       if (bucket.frames > 0) {
         bass[key] = bucket.bass / bucket.frames;
+        mid[key] = bucket.mid / bucket.frames;
+        high[key] = bucket.high / bucket.frames;
         full[key] = bucket.full / bucket.frames;
+        // Voice-ness on the RAW sums — the ratio's meaning survives only
+        // there (every power curve peak-normalises below).
+        voice[key] = Math.max(0, Math.min(1, bucket.mid / Math.max(bucket.full, 1e-12)));
       }
     }
     normalise(bass);
+    normalise(mid);
+    normalise(high);
     normalise(full);
-    return { bass, full, hopSec: this.hopSec };
+    return { bass, mid, high, full, voice, hopSec: this.hopSec };
   }
 
   private bucket(key: number): HopBucket {
     let bucket = this.buckets.get(key);
     if (!bucket) {
-      bucket = { bass: 0, full: 0, frames: 0 };
+      bucket = { bass: 0, mid: 0, high: 0, full: 0, frames: 0 };
       this.buckets.set(key, bucket);
     }
     if (key > this.maxKey) this.maxKey = key;
@@ -149,39 +194,16 @@ function normalise(values: Float32Array): void {
  */
 export function detectBeats(curves: EnergyCurves, duration: number): BeatDetection {
   const tuning = config.beats;
-  const { bass, full, hopSec } = curves;
+  const { bass, mid, high, full, voice, hopSec } = curves;
   const n = bass.length;
   if (!(duration > 0) || n === 0) {
     throw new Error("No beats could be found in this track.");
   }
 
   // ---- Onsets: jumps of the low-passed (kick) energy (Stage 07).
-  const flux = new Float32Array(n);
-  // Frame 0 rises from pre-track silence: a hit on the very first sample is
-  // a real onset, so its jump is measured against zero.
-  if (n > 0) flux[0] = bass[0];
-  for (let i = 1; i < n; i++) {
-    const jump = bass[i] - bass[i - 1];
-    if (jump > 0) flux[i] = jump;
-  }
-
-  const halfWindow = Math.max(1, Math.round(tuning.onsetWindowSec / hopSec / 2));
-  const minGapFrames = Math.max(1, Math.round(tuning.minGapSec / hopSec));
-  const onsets: number[] = [];
-  let lastOnsetFrame = Number.NEGATIVE_INFINITY;
-  for (let i = 0; i < n - 1; i++) {
-    if (flux[i] < tuning.onsetFloor) continue;
-    const left = i > 0 ? flux[i - 1] : 0;
-    if (!(flux[i] >= left && flux[i] > flux[i + 1])) continue;
-    const threshold = Math.max(
-      tuning.onsetFloor,
-      medianWindow(flux, i, halfWindow) * tuning.onsetFactor,
-    );
-    if (flux[i] <= threshold) continue;
-    if (i - lastOnsetFrame < minGapFrames) continue;
-    onsets.push(i * hopSec);
-    lastOnsetFrame = i;
-  }
+  const flux = fluxOf(bass);
+  const lowOnsets = onsetsFromFlux(flux, tuning, hopSec);
+  const onsets = lowOnsets.map((event) => event.t);
 
   if (onsets.length < tuning.minOnsets) {
     throw new Error("No beats could be found in this track.");
@@ -269,7 +291,161 @@ export function detectBeats(curves: EnergyCurves, duration: number): BeatDetecti
     energyCurve[point] = meanRange(full, from, to);
   }
 
-  return { bpm, beats, onsets, drops, energyCurve };
+  // ---- P2-M7: tiered events of the three-band model — each band is
+  // detected on its own curve, onsets of one transient merge into a single
+  // event, and the tiers (bass hit / strong onset / weak) come out ranked
+  // for the cut engine. The speech guard demotes voice-driven mid onsets.
+  const events = mergeOnsetEvents(
+    [
+      ...lowOnsets.map((event) => ({ ...event, band: "low" as const })),
+      ...onsetsFromFlux(fluxOf(mid), tuning, hopSec).map((event) => ({ ...event, band: "mid" as const })),
+      ...onsetsFromFlux(fluxOf(high), tuning, hopSec).map((event) => ({ ...event, band: "high" as const })),
+    ],
+    voice,
+    hopSec,
+    tuning,
+  );
+
+  return { bpm, beats, onsets, events, drops, energyCurve };
+}
+
+/** Positive energy jumps per frame (Frame 0 rises from pre-track silence). */
+function fluxOf(curve: Float32Array): Float32Array {
+  const flux = new Float32Array(curve.length);
+  if (curve.length > 0) flux[0] = curve[0];
+  for (let i = 1; i < curve.length; i++) {
+    const jump = curve[i] - curve[i - 1];
+    if (jump > 0) flux[i] = jump;
+  }
+  return flux;
+}
+
+/**
+ * One band's onsets: local maxima of its flux above the adaptive threshold
+ * (median over the window × factor, never below the floor), at least
+ * `minGapSec` apart. The strength stored is the raw jump — one scale
+ * across bands, since every curve peak-normalises.
+ */
+function onsetsFromFlux(
+  flux: Float32Array,
+  tuning: typeof config.beats,
+  hopSec: number,
+): { t: number; strength: number }[] {
+  const halfWindow = Math.max(1, Math.round(tuning.onsetWindowSec / hopSec / 2));
+  const minGapFrames = Math.max(1, Math.round(tuning.minGapSec / hopSec));
+  const onsets: { t: number; strength: number }[] = [];
+  let lastOnsetFrame = Number.NEGATIVE_INFINITY;
+  for (let i = 0; i < flux.length - 1; i++) {
+    if (flux[i] < tuning.onsetFloor) continue;
+    const left = i > 0 ? flux[i - 1] : 0;
+    if (!(flux[i] >= left && flux[i] > flux[i + 1])) continue;
+    const threshold = Math.max(
+      tuning.onsetFloor,
+      medianWindow(flux, i, halfWindow) * tuning.onsetFactor,
+    );
+    if (flux[i] <= threshold) continue;
+    if (i - lastOnsetFrame < minGapFrames) continue;
+    onsets.push({ t: i * hopSec, strength: flux[i] });
+    lastOnsetFrame = i;
+  }
+  return onsets;
+}
+
+/**
+ * Merge per-band onsets into one event per transient (`onsetMergeSec`),
+ * keep the strongest band's time and strength, rank the tiers, and let the
+ * speech guard demote mid/high onsets inside sustained voice-band energy.
+ * Deterministic: sort by time, ties by strength.
+ */
+function mergeOnsetEvents(
+  list: readonly { t: number; strength: number; band: OnsetBand }[],
+  voice: Float32Array,
+  hopSec: number,
+  tuning: typeof config.beats,
+): OnsetEvent[] {
+  const sorted = [...list].sort((a, b) => a.t - b.t || b.strength - a.strength);
+  const speech = speechHops(voice, hopSec, tuning.speechGuard);
+  const mergeSec = Math.max(hopSec, tuning.onsetMergeSec);
+  const { tiers } = tuning;
+  const events: OnsetEvent[] = [];
+  let i = 0;
+  while (i < sorted.length) {
+    const startT = (sorted[i] as { t: number }).t;
+    const members = [sorted[i] as { t: number; strength: number; band: OnsetBand }];
+    let j = i + 1;
+    while (j < sorted.length && (sorted[j] as { t: number }).t - startT <= mergeSec) {
+      members.push(sorted[j] as { t: number; strength: number; band: OnsetBand });
+      j += 1;
+    }
+    let strongest = members[0] as { t: number; strength: number; band: OnsetBand };
+    for (const member of members) {
+      if (member.strength > strongest.strength) strongest = member;
+    }
+    // Bass preference (config.beats.bandWinRatio): a kick rings through every
+    // band — the mid band is a bandpass difference, so it spikes on the kick's
+    // edges — and after peak-normalising each curve that leakage can tie or
+    // beat the bass band in bass-only material. When the bass band carries its
+    // share of the strongest band, the transient IS a bass hit; without this
+    // the tier would follow a normalisation race instead of the music.
+    const bass = members.find(
+      (member) =>
+        member.band === "low" && member.strength >= strongest.strength * tuning.bandWinRatio,
+    );
+    const best = bass ?? strongest;
+    let tier: 1 | 2 | 3 =
+      best.band === "low" && best.strength >= tiers.t1LowStrength
+        ? 1
+        : best.strength >= tiers.t2Strength
+          ? 2
+          : 3;
+    // Speech guard: a voice-driven mid/high onset is never Tier 1 (it is
+    // not one) — demote it to markers-only so words don't cut. Bass hits
+    // keep their tier; a kick under a voice is still music, not syllables.
+    if (tier !== 1 && best.band !== "low" && speech.length > 0) {
+      const hop = Math.min(speech.length - 1, Math.max(0, Math.round(best.t / hopSec)));
+      if (speech[hop]) tier = 3;
+    }
+    events.push({ t: r6Time(best.t), band: best.band, strength: r6Time(best.strength), tier });
+    i = j;
+  }
+  return events.sort((a, b) => a.t - b.t);
+}
+
+/** Six decimals keep detector output deep-equal across chunked runs. */
+function r6Time(value: number): number {
+  return Math.round(value * 1e6) / 1e6;
+}
+
+/**
+ * Hops where the mid band dominates the full band long enough to be a
+ * voice (`sustainSec`), extended by `hangoverSec` so a sentence reads as
+ * one region — the clip-side speech heuristic's shape, on the music curves.
+ */
+function speechHops(
+  voice: Float32Array,
+  hopSec: number,
+  guard: typeof config.beats.speechGuard,
+): boolean[] {
+  const n = voice.length;
+  const out = new Array<boolean>(n).fill(false);
+  const sustain = Math.max(1, Math.round(guard.sustainSec / hopSec));
+  const hang = Math.max(0, Math.round(guard.hangoverSec / hopSec));
+  let i = 0;
+  while (i < n) {
+    if (voice[i] < guard.voiceRatio) {
+      i += 1;
+      continue;
+    }
+    let j = i;
+    while (j < n && voice[j] >= guard.voiceRatio) j += 1;
+    if (j - i >= sustain) {
+      const from = Math.max(0, i - hang);
+      const to = Math.min(n, j + hang);
+      for (let k = from; k < to; k += 1) out[k] = true;
+    }
+    i = j;
+  }
+  return out;
 }
 
 /** Median of flux around frame `i`, ±half frames. */

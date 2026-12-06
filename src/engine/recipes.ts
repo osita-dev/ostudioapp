@@ -71,6 +71,8 @@ const catalog: Recipe[] = [
       { id: "lite", label: "Lite", baseStyleId: "energetic" },
     ],
     defaultEnergy: 80,
+    // P2-M7 cut list: Tier-1 (bass) share of planned cuts in hard sections.
+    cutRatio: [0.9, 0.1],
     musicRequired: true,
     fallbackBpm: 128, // Stage 05: "use a 128 BPM tempo grid" without a track
     keepOrderDefault: false,
@@ -113,6 +115,8 @@ const catalog: Recipe[] = [
       { id: "minimal", label: "Minimal", baseStyleId: "cinematic" },
     ],
     defaultEnergy: 55,
+    // P2-M7 cut list: Tier-1 (bass) share of planned cuts in hard sections.
+    cutRatio: [0.75, 0.25],
     musicRequired: false,
     fallbackBpm: 110,
     keepOrderDefault: false,
@@ -182,6 +186,8 @@ const catalog: Recipe[] = [
       { id: "sweet", label: "Sweet", baseStyleId: "cinematic" },
     ],
     defaultEnergy: 60,
+    // P2-M7 cut list: Tier-1 (bass) share of planned cuts in hard sections.
+    cutRatio: [0.6, 0.4],
     musicRequired: false,
     fallbackBpm: 110,
     keepOrderDefault: true, // Stage 05.4: "Order: capture order by default"
@@ -215,6 +221,8 @@ const catalog: Recipe[] = [
       { id: "punch", label: "Punch", baseStyleId: "energetic" },
     ],
     defaultEnergy: 45,
+    // P2-M7 cut list: Tier-1 (bass) share of planned cuts in hard sections.
+    cutRatio: [0.7, 0.3],
     musicRequired: false,
     fallbackBpm: 105,
     keepOrderDefault: false,

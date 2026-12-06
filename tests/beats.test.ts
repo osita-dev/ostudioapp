@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { detectBeats, EnergyExtractor, type BeatDetection } from "../src/analysis/beats";
-import { SAMPLE_RATE, synthesizeKicks } from "./helpers/kickTrack";
+import { SAMPLE_RATE, synthesizeKicks, synthesizePercussion } from "./helpers/kickTrack";
 
 /** Feed PCM through the streaming extractor in fixed-size chunks. */
 function analyse(data: Float32Array, seconds: number, chunkFrames = 4096): BeatDetection {
@@ -116,5 +116,63 @@ describe("beat detector on known test tracks", () => {
     expect(chunked.beats).toEqual(whole.beats);
     expect(chunked.onsets).toEqual(whole.onsets);
     expect(chunked.drops).toEqual(whole.drops);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// P2-M7: the three-band model's tiers and the speech guard
+// ---------------------------------------------------------------------------
+
+describe("tiered events (P2-M7): bass hits, band labels, speech guard", () => {
+  it("labels plain kicks Tier-1 bass hits (the kick's leakage loses the tie)", () => {
+    const seconds = 6;
+    const detection = analyse(synthesizePercussion({ bpm: 100, seconds }), seconds);
+    for (let k = 0; k < 10; k += 1) {
+      const kick = detection.events.find((e) => Math.abs(e.t - k * 0.6) <= 0.05);
+      expect(kick, `no event on kick ${k}`).toBeDefined();
+      expect(kick?.band).toBe("low");
+      expect(kick?.tier).toBe(1);
+    }
+  });
+
+  it("demotes voice-driven onsets to markers, never the kicks under them", () => {
+    const seconds = 12;
+    const detection = analyse(
+      synthesizePercussion({ bpm: 100, seconds, speech: { from: 4, to: 6.5 } }),
+      seconds,
+    );
+
+    // Every non-bass onset inside the speech window is Tier 3 (markers
+    // only — words must not drive cuts).
+    const inWindow = detection.events.filter((e) => e.t >= 4 && e.t <= 6.5);
+    const voiceDriven = inWindow.filter((e) => e.band !== "low");
+    expect(voiceDriven.length).toBeGreaterThanOrEqual(4);
+    for (const e of voiceDriven) expect(e.tier).toBe(3);
+
+    // A kick under the voice is still music: the grid kicks inside the
+    // window keep Tier 1.
+    const kicks = inWindow.filter((e) => e.band === "low");
+    expect(kicks.length).toBeGreaterThanOrEqual(4);
+    for (const kick of kicks) expect(kick.tier).toBe(1);
+  });
+
+  it("reads a known three-hit drop as three Tier-1 bass hits", () => {
+    const seconds = 12;
+    const detection = analyse(
+      synthesizePercussion({ bpm: 100, seconds, threeHitDrop: [6, 7.6, 9], hats: true }),
+      seconds,
+    );
+    for (const hit of [6, 7.6, 9]) {
+      const event = detection.events.find((e) => Math.abs(e.t - hit) <= 0.05);
+      expect(event, `no event on the drop hit at ${hit}`).toBeDefined();
+      expect(event?.band).toBe("low");
+      expect(event?.tier).toBe(1);
+    }
+  });
+
+  it("is deterministic: the same PCM gives the same events", () => {
+    const seconds = 6;
+    const data = synthesizePercussion({ bpm: 100, seconds, hats: true });
+    expect(analyse(data, seconds).events).toEqual(analyse(data, seconds).events);
   });
 });

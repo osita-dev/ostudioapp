@@ -53,10 +53,17 @@ waits for the owner's go-ahead. P2-M1 (audit) starts only when the owner says so
 | M16 Arc planner | **P2-M4** | + hit *placement* lands here |
 | M17 Hype & Party | **P2-M5** | + recipe catalog data, minimal Type chips, look/grade renderer |
 | M18 Remaining recipes | **P2-M6** | unchanged |
-| M19 Velocity edits | **P2-M7** | unchanged |
-| M20 Kinetic text | **P2-M8** | + Details sheet UI |
-| M21 UI | **P2-M9** | Details sheet already done in P2-M8 |
-| M22 Auto, tuning, device | **P2-M10** | device run with owner (Stage 15 pattern) |
+| *(new)* | **P2-M7** | cut-based engine — owner-approved 2026-12-06 |
+| M19 Velocity edits | **P2-M8** | was P2-M7 (renumbered 2026-12-06) |
+| M20 Kinetic text | **P2-M9** | was P2-M8; + Details sheet UI |
+| M21 UI | **P2-M10** | was P2-M9; Details sheet already done in P2-M9 |
+| *(new)* | **P2-M11** | manual editing — owner-approved 2026-12-06 |
+| M22 Auto, tuning, device | **P2-M12** | was P2-M10; device run with owner (Stage 15 pattern) |
+
+**Renumbered 2026-12-06** (two new milestones inserted, nothing dropped or merged):
+old P2-M7 → **P2-M8** (velocity), old P2-M8 → **P2-M9** (kinetic text),
+old P2-M9 → **P2-M10** (UI), old P2-M10 → **P2-M12** (auto type/tuning/device);
+P2-M1–P2-M6 unchanged. Agreed content lives in `agreed-adjustments.md`.
 
 ---
 
@@ -79,7 +86,7 @@ P2-M4/P2-M5 with the owner's go.)*
   `details` on Project; `sectionRole`, `beatRole` on Slot — Zod mirror, `version` bump,
   migration ladder (old drafts → Auto + defaults, one undo of history untouched).
 - Hit registry as pure presets with attack/decay envelopes: flash, snap zoom, zoom punch,
-  shake, glitch, whip, freeze (text-pop comes with P2-M8) — `presets/hits.ts`, params in
+  shake, glitch, whip, freeze (text-pop comes with P2-M9) — `presets/hits.ts`, params in
   `config.hits`.
 - Renderer draws hits from the Project through the same preview/export function; freeze
   holds a source frame as a pure function of time.
@@ -212,10 +219,64 @@ Sweet flavor now maps to the cinematic base style so flavors read differently (C
 stays energetic); Hype/Showcase/Cinematic flavor pairs still share one base style by
 identity (M5 flag); the recipe sound maps live in `engine/recipes.ts` with everything
 else recipe-shaped, pending Stage 16 config tuning; LATER: flavor-level Energy, crowd
-ambience, music-required microcopy (M9/M10). No e2e churn this milestone; no git run by
+ambience, music-required microcopy (P2-M10/P2-M12). No e2e churn this milestone; no git run by
 the agent; all work uncommitted.)*
 
-## P2-M7 — Velocity edits
+## P2-M7 — Cut-based engine (beat-cut model)
+
+The engine derives cut points from the music and builds the slots from them
+(`agreed-adjustments.md` §2–§5):
+
+- Three-band onset detection in `analysis/beats.ts` (low ≤150 Hz, mid 150 Hz–2 kHz,
+  high >2 kHz) with a steeper band filter, speech guard, per-onset strength, and
+  Tier 1/2/3 ranking; tier data exposed on `BeatMap` for the future markers.
+- Cut-list selection: hard sections (hook, build, peak, main body of fast recipes) cut on
+  onsets at the per-recipe ratios (Hype 90/10, Promo 75/25, Party 60/40, Fashion 70/30 as
+  share of chosen cuts, gated by planned cut count and energy-scaled min gap); breathe /
+  outro / slow recipes use the grid with bass only for impacts; bass-poor tracks promote
+  the strongest Tier 2; no usable onsets → beat grid fallback; a strong drop bass hit
+  gets its own cut when the gap allows (three-hit drop → up to three cuts); accuracy
+  within one frame; signed `cutLeadFrames` in config with a small default lead.
+- Slots from cuts: slot start = a cut, slot end = the next cut; hold floors/ceilings and
+  the final-slot-within-min/max rule enforced by cut choice (adjustment 2); length
+  fitting adapted (planCount from available cuts, fill becomes media assignment, length
+  dropdown and tail-to-target unchanged); long-gap ladder incl. Tier-2 cut inside a gap
+  before stretching a photo (adjustment 1).
+- Richer **synthetic percussion fixtures** (no copyrighted songs in the repo; the owner
+  tests their own tracks locally); heavy hits only Tier 1, light hits only Tier 2.
+
+**Done when:** one fixture track with a known three-hit drop produces a cut list whose
+ratio, gap, bass-hit and fallback rules all pass unit tests (deterministic, same seed →
+same cuts), and the owner hears the cuts land on the bass by watching it.
+
+*(`tests/cutList.test.ts` new (the rule + headline tests), tier tests in
+`tests/beats.test.ts`, cut-mode tests in `tests/build.test.ts`, hit-tier tests in
+`tests/plan.test.ts` + suite: lint 0 · tsc 0 · unit 339/339 (27 files) · build 0 ·
+e2e 39/39, 2026-12-06. All done-when lines met — the three-hit fixture (`[6, 7.6, 9]` s
+under hats) reads all three hits as Tier-1 bass events, the cut list lands a cut within
+one frame before each of them, and the ratio / min-gap / bass-hit / grid-fallback rules
+hold unit-tested and reproducible (same inputs → identical cuts; another seed moves
+clips, never a cut); the owner confirms the rest by watching the cuts land on the bass.
+**DEFAULTS flagged for the owner:** `beats.bandWinRatio` 0.9 — a merged event keeps the
+bass label when its flux is ≥ 90% of the strongest band's, otherwise the per-curve
+normalisation races and kicks get labelled mid/Tier 2; `cutLeadFrames` 1 frame of lead
+on onset-derived cuts only (never grid beats, burst slices or user cuts); ratio maths
+`planned = ceil(len / (avgBeats × beatSec)) − 1`, `gapCap = floor(len / gap) − 1`,
+`n = min(planned, gapCap)` with the Tier-1 quota `round(n × ratio)`; `cutRatio` exists
+only on Hype/Promo/Party/Fashion (90/10, 75/25, 60/40, 70/30) — the other four recipes
+are grid-driven by design; the cut-mode gate is recipe + arc + tiered events, so a
+cached pre-P2-M7 BeatMap keeps the legacy walk until the track is re-attached; the
+long-gap ladder runs Tier-2 onset with lead → grid beat nearest the gap midpoint →
+exact window start; burst keeps its 3–8 frame slices through min-gap, hold-floor and
+final-slot repair (the one gated exception); the ratio remainder fills from the
+section's own cut pattern; `impactMinStrength` 0.3, impacts snap within half a beat or
+add gap-gated, and both are marked source `onset` / Tier 1 in the tier map; a lock
+inside cut mode freezes clip, trim and duration = its cut gap; a photo split across an
+onset keeps the same photo in both parts; a short media pool absorbs the tail to the
+target (no padding); hit-tier tests exempt the forced hook hit (its rule ignores tiers
+by design). No git run by the agent; all work uncommitted.)*
+
+## P2-M8 — Velocity edits
 
 Time-varying speed presets (slow ≈0.4× before the drop, ramp, snap to ~2×/normal on the
 drop) preserving slot duration; wired into the arc's build/peak and recipe allowances;
@@ -224,7 +285,7 @@ export keeps frame blending.
 **Done when:** a Hype edit shows a clean ramp around the drop in preview and export, with a
 parity test and the beat grid unbroken.
 
-## P2-M8 — Kinetic text, Details and end card
+## P2-M9 — Kinetic text, Details and end card
 
 - Details sheet: title, subtitle/call-to-action, optional logo (imported as media), stored
   in `project.details`; empty Details places no text.
@@ -234,7 +295,7 @@ parity test and the beat grid unbroken.
 **Done when:** words pop on beats from the user's Details, the end card renders in preview
 and export, and nothing is invented when Details are empty.
 
-## P2-M9 — UI
+## P2-M10 — UI
 
 Stage 06 complete: Type drawer in the tool row (recipes + flavors + description, rebuilds
 unlocked slots as one undo step), Energy slider (Calm→Hype) both surfaces, timeline
@@ -244,7 +305,30 @@ Stage 06 microcopy — tool-row layout adapted for the two new buttons.
 **Done when:** every Stage 06 control works in e2e at the three sizes, each action is one
 undo step, and the Phase 1 suite stays green.
 
-## P2-M10 — Auto type, tuning and device test
+## P2-M11 — Manual editing (Fixed to beat / Free, clip-window picker)
+
+The second step of the model — everything the engine did becomes editable
+(`agreed-adjustments.md` §3–§5), without the engine ever depending on it:
+
+- Global **Fixed to beat / Free** toggle (default Fixed; not called Lock). Fixed = edges
+  on cut points, not draggable; hits and sfx stay attached to their cut; trim, reorder,
+  effects, transitions and speed stay editable.
+- Free: drag an edge — total length unchanged, neighbor absorbs (locked-neighbor rule,
+  refuse when both locked), hit and sfx move with the edge, one-hop snap cap with
+  tier-weighted snapping to the nearest detected sound (off = one-frame steps), no
+  `cutLeadFrames`, bursts always fixed; one undo step per drag.
+- **Clip-window picker:** tap the slot's clip → full clip with a window of exactly
+  slot duration × speed (constant-rate slots only), slide it, engine best windows shown
+  as hints; photos have no window; clip shorter than the slot offers another clip or a
+  slight slow-down; one undo step per window change.
+- Hits keyed to slot edges with old drafts migrating; a manual effect choice survives
+  shuffle until reset.
+
+**Done when:** the owner edits an engine-built video — drags an edge in Free mode with
+absorption and snap, slides a clip window to change what plays, each as one undo step —
+old drafts from before the milestone still open, and the Phase 1 suite stays green.
+
+## P2-M12 — Auto type, tuning and device test
 
 - Auto picker (P7 hints) with shown reason + "Auto picked X — change it anytime".
 - Human review: five footage sets (party, promo, sports/church, fashion, travel) rendered

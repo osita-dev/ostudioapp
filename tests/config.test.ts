@@ -97,10 +97,12 @@ describe("config: values from the brief", () => {
     expect(config.defaultBpm.cinematic).toBe(70);
   });
 
-  it("beats: Stage 07 detection tunables, all DEFAULT for Stage 16 (M5)", () => {
+  it("beats: Stage 07 detection tunables, all DEFAULT for Stage 16 (M5, M7)", () => {
     expect(config.beats).toEqual({
       hopSec: 0.01,
       lowPassHz: 150,
+      highPassHz: 2000,
+      bandPoles: 2,
       onsetWindowSec: 1,
       onsetFactor: 2.5,
       onsetFloor: 0.01,
@@ -113,12 +115,35 @@ describe("config: values from the brief", () => {
       dropMinGapBars: 2,
       curvePointsPerSec: 25,
       displayBars: 96,
+      onsetMergeSec: 0.05,
+      bandWinRatio: 0.9,
+      tiers: { t1LowStrength: 0.12, t2Strength: 0.04 },
+      speechGuard: { voiceRatio: 0.5, sustainSec: 0.4, hangoverSec: 0.3 },
     });
-    // Sanity: a positive search range that brackets musical tempos, and a
-    // kick-band low-pass below the speech band (Stage 07 isolates kicks).
+    // Sanity: a positive search range that brackets musical tempos, a
+    // kick-band low-pass below the speech band (Stage 07 isolates kicks),
+    // and the P2-M7 three-band split ordering low < high (2 kHz crossover).
     expect(config.beats.bpm.min).toBeLessThan(config.beats.bpm.max);
     expect(config.beats.hopSec).toBeGreaterThan(0);
     expect(config.beats.lowPassHz).toBeLessThan(config.analysis.speech.bandLoHz);
+    expect(config.beats.highPassHz).toBeGreaterThan(config.beats.lowPassHz);
+    expect(config.beats.speechGuard.voiceRatio).toBeGreaterThan(0);
+  });
+
+  it("cuts: P2-M7 beat-cut engine tunables (lead, energy gap, impacts, ladder)", () => {
+    expect(config.cuts).toEqual({
+      cutLeadFrames: 1,
+      minGapSecAt0: 1.4,
+      minGapSecAt100: 1,
+      impactMinStrength: 0.3,
+      minRate: 0.5,
+    });
+    // Sanity: higher Energy allows closer cuts, the gap never goes below
+    // the video hold floor, and the ladder floor cannot reach zero.
+    expect(config.cuts.minGapSecAt100).toBeLessThanOrEqual(config.cuts.minGapSecAt0);
+    expect(config.cuts.minGapSecAt100).toBeGreaterThanOrEqual(config.holds.video.min);
+    expect(config.cuts.minRate).toBeGreaterThan(0);
+    expect(config.cuts.minRate).toBeLessThan(1);
   });
 
   it("ducking: 25% level, 150 ms attack, 500 ms release (Stage 07)", () => {

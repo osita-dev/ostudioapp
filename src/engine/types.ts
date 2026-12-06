@@ -50,6 +50,24 @@ export type CutPattern = "steady" | "accelerating" | "burst" | "hold-then-hit" |
 /** What a beat means to the hit planner (addendum Stage 08). */
 export type BeatRole = "accent" | "hit" | "drop" | "fill";
 
+/** Which band dominated a detected onset (P2-M7's three-band model). */
+export type OnsetBand = "low" | "mid" | "high";
+
+/**
+ * One detected onset with its band and tier (P2-M7, owner-CONFIRMED model):
+ * `strength` is the dominant band's flux in normalised-curve units (one
+ * scale across bands), `tier` ranks it — 1 = bass hit (cuts land here),
+ * 2 = strong onset (cuts when the ratio or a promotion allows), 3 = weak
+ * or voice-guarded (markers only, never a cut).
+ */
+export interface OnsetEvent {
+  /** Seconds from the start of the track. */
+  t: number;
+  band: OnsetBand;
+  strength: number;
+  tier: 1 | 2 | 3;
+}
+
 /**
  * One recipe's section rule (Stage 08): a share *range* of total length
  * (the arc planner takes its midpoint — DEFAULT), the cut pattern and beat
@@ -94,8 +112,17 @@ export interface Recipe {
   look: PresetRef[];
   text: { kinetic: boolean; endCard: boolean };
   /**
+   * P2-M7 (owner-CONFIRMED): in hard sections (hook, build, peak and this
+   * recipe's body) this is the Tier-1 / Tier-2 share of *chosen* cuts,
+   * gated by the section's planned cut count and the energy-scaled minimum
+   * gap — Hype 90/10, Promo 75/25, Party 60/40, Fashion 70/30. Absent =
+   * a grid-driven recipe: every section cuts on the beat grid with bass
+   * only for impacts (Showcase, Cinematic, Slideshow, Event Highlight).
+   */
+  cutRatio?: [number, number];
+  /**
    * Sound flags (P2-M6 completes the mapping): `sfxEnabled` is the Sound
-   * drawer's switch (P2-M9), `crowdLevel` the relative room/crowd presence
+   * drawer's switch (P2-M10), `crowdLevel` the relative room/crowd presence
    * (audible-crowd recipes sit high; the ambience track itself is LATER).
    * `sfx` overrides the style's transition sounds recipe-wide (addendum
    * Stage 05 sound lines: Party's light pops, Showcase's light whooshes,
@@ -254,6 +281,11 @@ export interface BeatMap {
   beats: number[];
   /** Onset times where the energy jumped (kicks isolated by the low-pass). */
   onsets: number[];
+  /**
+   * P2-M7: tiered onsets of the three-band model (empty/absent on BeatMaps
+   * cached before it — the builder then falls back to its beat-grid path).
+   */
+  events?: OnsetEvent[];
   /** Bar starts where the energy rose most against the preceding bars. */
   drops: number[];
   /** Normalised full-band energy at config.beats.curvePointsPerSec. */

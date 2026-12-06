@@ -164,7 +164,11 @@ export const config = {
    * low-passed energy jumps (kicks), BPM by autocorrelation, beats snapped
    * to a steady grid, drops where the bar energy rises most.
    * - hopSec: length of the short energy windows.
-   * - lowPassHz: one-pole cutoff whose band isolates kicks for onsets.
+   * - lowPassHz: one-pole cutoff whose band isolates kicks for onsets; the
+   *   low band is the cutoff run through `bandPoles` poles (P2-M7's
+   *   steeper band filter — one pole's 6 dB/oct let too much through).
+   * - highPassHz: band split for the P2-M7 three-band model (low ≤150 Hz,
+   *   mid 150 Hz–highPassHz, high above it).
    * - onsetWindowSec / onsetFactor / onsetFloor: adaptive threshold =
    *   median(flux over the window) × factor, never below the floor
    *   (curves are normalised 0..1 first).
@@ -177,10 +181,28 @@ export const config = {
    *   `dropMinGapBars` apart.
    * - curvePointsPerSec: resolution of the stored energyCurve (display).
    * - displayBars: bars drawn in the drawer's beat strip.
+   * - onsetMergeSec: two band onsets this close are one transient — the
+   *   merged event takes the strongest band's time (P2-M7).
+   * - bandWinRatio: when the bands disagree inside one merge window, the
+   *   bass band labels the transient if it carries at least this share of
+   *   the strongest band's flux. A kick leaks into every band (the mid band
+   *   is a bandpass difference, so it rings on the kick's edges), and after
+   *   peak-normalising each curve the leakage can tie or beat the bass band
+   *   in bass-only material — without this rule kicks there would be
+   *   labelled mid and lose Tier 1 (P2-M7, DEFAULT).
+   * - tiers: a low-band onset whose flux reaches `t1LowStrength` is Tier 1
+   *   (bass hit); any band reaching `t2Strength` is Tier 2; below that it is
+   *   Tier 3 (markers only, never a cut). Flux is in normalised-curve units,
+   *   so the thresholds hold across tracks (DEFAULT, Stage 16 tunes).
+   * - speechGuard: a mid-dominant onset inside sustained voice-band energy
+   *   (the `voice` ratio ≥ `voiceRatio` for `sustainSec`, `hangoverSec`
+   *   tail) is demoted to Tier 3 — speech must not drive cuts.
    */
   beats: {
     hopSec: 0.01,
     lowPassHz: 150,
+    highPassHz: 2000,
+    bandPoles: 2,
     onsetWindowSec: 1,
     onsetFactor: 2.5,
     onsetFloor: 0.01,
@@ -193,6 +215,37 @@ export const config = {
     dropMinGapBars: 2,
     curvePointsPerSec: 25,
     displayBars: 96,
+    onsetMergeSec: 0.05,
+    bandWinRatio: 0.9,
+    tiers: { t1LowStrength: 0.12, t2Strength: 0.04 },
+    speechGuard: { voiceRatio: 0.5, sustainSec: 0.4, hangoverSec: 0.3 },
+  },
+
+  /**
+   * The cut-based engine (P2-M7, owner-CONFIRMED model + DEFAULT numbers,
+   * Stage 16 tunes): the engine derives cut points from the music and the
+   * slots become [cut, next cut). See docs/brief/agreed-adjustments.md.
+   * - cutLeadFrames: signed lead of an engine cut onto the onset it follows
+   *   (positive = the cut lands this many frames before the hit, so the
+   *   change registers as the sound lands; negative = after). Applied to
+   *   onset-derived cuts only — never to grid beats, burst cuts or user
+   *   drags (P2-M11).
+   * - minGapSecAt0 / minGapSecAt100: energy-scaled minimum gap between two
+   *   cuts — higher Energy allows closer cuts. Never below
+   *   holds.video.min (burst stays the one config-gated exception).
+   * - impactMinStrength: in grid-driven sections a bass hit at or above
+   *   this flux is an "impact" — it snaps the nearest grid cut (or adds
+   *   one when the gap allows).
+   * - minRate: the long-gap ladder slows a clip this far to cover its slot;
+   *   below that the engine reaches for another clip, then an extreme
+   *   slow-down as the last resort (never runs dry).
+   */
+  cuts: {
+    cutLeadFrames: 1,
+    minGapSecAt0: 1.4,
+    minGapSecAt100: 1,
+    impactMinStrength: 0.3,
+    minRate: 0.5,
   },
 
   /**

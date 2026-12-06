@@ -441,3 +441,108 @@ describe("hit planner (Stage 07 hook / drop / contrast / no-repeat)", () => {
     expect(planHits({ ...input, sections: [] })).toEqual([]);
   });
 });
+
+// ---------------------------------------------------------------------------
+// P2-M7: hit rules follow the onset tier of the slot's cut
+// ---------------------------------------------------------------------------
+
+describe("hit tiers (P2-M7): onset cuts take tier-fitting rules", () => {
+  const tierProject = buildProject(buildInputs({ beatMap: beatMapOf(120, 0, 100) }));
+  const tierGrid = makeGrid(getStyle("energetic"), 30, beatMapOf(120, 0, 100));
+  const tierSections = planArc({
+    recipe: fixtureRecipe,
+    duration: 30,
+    energy: 50,
+    drop: null,
+    grid: tierGrid,
+  }).sections;
+  const starts = cutTimes(tierProject.slots);
+  const heavyTypes = new Set(fixtureRecipe.hits.filter((r) => r.heavy).map((r) => r.type));
+  const lightTypes = new Set(fixtureRecipe.hits.filter((r) => !r.heavy).map((r) => r.type));
+  const tierInput = {
+    recipe: fixtureRecipe,
+    sections: tierSections,
+    slots: tierProject.slots,
+    grid: tierGrid,
+    drop: null as number | null,
+    energy: 50,
+    seed: 1,
+  };
+  // Alternate the tiers across every cut so both pools are exercised.
+  const tiers = new Map<number, 1 | 2>(
+    starts.map((t, i): [number, 1 | 2] => [t, i % 2 === 0 ? 1 : 2]),
+  );
+
+  it("Tier-1 cuts only take heavy rules, Tier-2 cuts only light ones", () => {
+    const hits = planHits({ ...tierInput, onsetTiers: tiers });
+    expect(hits.length).toBeGreaterThan(2);
+    let seen1 = 0;
+    let seen2 = 0;
+    for (const hit of hits) {
+      // the hook's first hit may be forced — its rule ignores the tiers.
+      if (hit.time <= config.planner.hits.hookFirstHitSec + 1e-6) continue;
+      const match = starts.find((t) => Math.abs(t - hit.time) <= 1e-3);
+      expect(match, `hit at ${hit.time} is not on a cut`).toBeDefined();
+      const tier = tiers.get(match as number);
+      if (tier === 1) {
+        seen1 += 1;
+        expect(heavyTypes.has(hit.type)).toBe(true);
+      } else {
+        seen2 += 1;
+        expect(lightTypes.has(hit.type)).toBe(true);
+      }
+    }
+    expect(seen1).toBeGreaterThan(0);
+    expect(seen2).toBeGreaterThan(0);
+  });
+
+  it("an emptied tier pool plans no hit; the forced hook hit is exempt", () => {
+    const heavyOnly: Recipe = { ...fixtureRecipe, hits: fixtureRecipe.hits.filter((r) => r.heavy) };
+    const allTier2 = new Map<number, 1 | 2>(starts.map((t): [number, 1 | 2] => [t, 2]));
+    const planned = planHits({ ...tierInput, recipe: heavyOnly, onsetTiers: allTier2 });
+    // Tier 2 allows light rules only and heavyOnly has none left — every
+    // planned pick empties out, so only the hook's forced first hit can live.
+    expect(planned.length).toBeLessThanOrEqual(1);
+    for (const hit of planned) {
+      expect(heavyTypes.has(hit.type)).toBe(true);
+      expect(hit.time).toBeLessThanOrEqual(config.planner.hits.hookFirstHitSec + 1e-6);
+    }
+    // the same recipe without the tiers plans plenty of hits
+    expect(planHits({ ...tierInput, recipe: heavyOnly }).length).toBeGreaterThan(planned.length);
+  });
+
+  it("the forced drop pair ignores the tier (music cue, not a cut pick)", () => {
+    const dropProject = buildProject(buildInputs({ beatMap: beatMapOf(120, 0, 100, [10]) }));
+    const dropGrid = makeGrid(getStyle("energetic"), 30, beatMapOf(120, 0, 100, [10]));
+    const dropSections = planArc({
+      recipe: fixtureRecipe,
+      duration: 30,
+      energy: 50,
+      drop: 10,
+      grid: dropGrid,
+    }).sections;
+    const dropStarts = cutTimes(dropProject.slots);
+    expect(dropStarts.some((t) => Math.abs(t - 10) <= 1e-3)).toBe(true); // boundary cut on the drop
+    // Mark the drop cut Tier 2 on purpose: a light-only pool would never
+    // choose zoom-punch, yet the composition still places it.
+    const dropTiers = new Map<number, 1 | 2>(
+      dropStarts.map((t, i): [number, 1 | 2] => [
+        t,
+        Math.abs(t - 10) <= 1e-3 ? 2 : i % 2 === 0 ? 1 : 2,
+      ]),
+    );
+    const hits = planHits({
+      recipe: fixtureRecipe,
+      sections: dropSections,
+      slots: dropProject.slots,
+      grid: dropGrid,
+      drop: 10,
+      energy: 50,
+      seed: 1,
+      onsetTiers: dropTiers,
+    });
+    const at = hits.filter((h) => Math.abs(h.time - 10) <= 1e-3);
+    expect(at.map((h) => h.type)).toContain("flash");
+    expect(at.map((h) => h.type)).toContain("zoom-punch");
+  });
+});
