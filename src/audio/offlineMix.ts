@@ -20,6 +20,7 @@ import { synthSfx } from "@/audio/synth";
 import { compileSfx, sfxVariant } from "@/engine/sfx";
 import type { MediaAnalysis, Project, Slot } from "@/engine/types";
 import { resolveSpeed } from "@/presets/registry";
+import { integrateRate } from "@/presets/speed";
 import type { PoolItem } from "@/render/mediaPool";
 import { projectDuration } from "@/render/timeline";
 import { readOpfsFile } from "@/storage/opfs";
@@ -32,9 +33,16 @@ export interface OfflineMixExtras {
   musicPath?: string | null;
 }
 
-/** Constant playback rate for a slot (M2 registers only constant-rate presets). */
+/**
+ * The slot's AVERAGE playback rate (P2-M8): clip audio consumes the same
+ * source span the picture shows across the slot. Flat presets are unchanged
+ * (their rate at t=0 IS their average), and a velocity ramp plays its mean,
+ * so a slow → snap sweep stretches the sound with the frames.
+ */
 function speedRate(slot: Slot): number {
-  return resolveSpeed(slot.speed.id)?.(0, slot.speed.params ?? {}).rate ?? 1;
+  if (slot.duration <= 0) return 1;
+  const span = integrateRate(resolveSpeed(slot.speed.id), slot.speed.params ?? {}, slot.duration);
+  return span / slot.duration;
 }
 
 export async function mixOffline(

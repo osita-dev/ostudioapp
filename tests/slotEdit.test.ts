@@ -288,3 +288,38 @@ describe("withPreset: a transition carries its sound effect (M10, FR-23)", () =>
     expect(recameraed[0]?.sfx).toBe("hit.wav");
   });
 });
+
+// ---------------------------------------------------------------------------
+// P2-M8: the ramp's sweep always spans the slot it plays in
+// ---------------------------------------------------------------------------
+
+describe("velocity ramp refits (P2-M8)", () => {
+  it("speedRefit re-times sweepSec to the refitted duration at the mean rate", () => {
+    const refitted = speedRefit(makeSlot({ speed: { id: "ramp" } }), VIDEO10, { id: "ramp" });
+    expect(refitted.speed.id).toBe("ramp");
+    expect(refitted.speed.params?.sweepSec).toBeCloseTo(refitted.duration, 6);
+    // The refit keeps the trimmed footage and moves at the ramp's mean —
+    // sweepSec = duration is the builder's invariant, re-established here.
+    const mean = (config.velocity.slowRate + config.velocity.rampTo) / 2;
+    expect(refitted.duration).toBeCloseTo((5 - 2) / mean, 6);
+    expect(refitted.speed.params?.from).toBe(config.velocity.slowRate);
+    expect(refitted.speed.params?.to).toBe(config.velocity.rampTo);
+  });
+
+  it("applyTrim keeps sweepSec = duration after a manual re-trim", () => {
+    const ramped = makeSlot({
+      duration: 4,
+      sourceIn: 2,
+      sourceOut: 6,
+      speed: { id: "ramp", params: { from: 0.4, to: 1, sweepSec: 4 } },
+    });
+    const trimmed = applyTrim([ramped], 0, { sourceIn: 2.5, sourceOut: 5.5, duration: 3 });
+    expect(trimmed[0]?.duration).toBe(3);
+    expect(trimmed[0]?.speed.params?.sweepSec).toBeCloseTo(3, 6);
+    expect(trimmed[0]?.speed.params?.from).toBe(0.4); // the curve itself survives
+    // A flat speed passes through untouched (a trim is not a speed change).
+    const flat = makeSlot();
+    const flatTrimmed = applyTrim([flat], 0, { sourceIn: 2.5, sourceOut: 5.5, duration: 3 });
+    expect(flatTrimmed[0]?.speed).toEqual({ id: "normal" });
+  });
+});

@@ -187,7 +187,12 @@ describe("config: values from the brief", () => {
       syncThresholdMs: 120,
       loadTimeoutMs: 10000,
       imageCacheSize: 12,
+      // P2-M8: elements follow the slot's speed, clamped to the browser-safe range
+      minRate: 1 / 16,
+      maxRate: 16,
     });
+    expect(config.playback.minRate).toBeLessThan(1);
+    expect(config.playback.maxRate).toBeGreaterThan(1);
   });
 
   it("sample project: 6 slots, 3 s video slice, seed 1 (M2, Stage 13)", () => {
@@ -209,6 +214,23 @@ describe("config: values from the brief", () => {
     // the speed curves stay inside a sane range (Stage 07: stretch is slower, montage faster)
     expect(config.presets.slowRate).toBeLessThan(1);
     expect(config.presets.fastRate).toBeGreaterThan(1);
+  });
+
+  it("velocity edits: 0.4× before the drop, 2× snap on it, ramp to normal (P2-M8, ER-11)", () => {
+    expect(config.velocity).toEqual({
+      enabled: true,
+      slowRate: 0.4,
+      snapRate: 2,
+      snap: "fast",
+      rampTo: 1,
+    });
+    // The brief's own words: "slow (about 0.4x) before the drop … then fast
+    // (about 2x) or normal on the drop" — slow under the flat slow preset,
+    // the snap above the flat fast one, so velocity reads over flat speeds.
+    expect(config.velocity.slowRate).toBeLessThan(config.presets.slowRate);
+    expect(config.velocity.snapRate).toBeGreaterThan(config.presets.fastRate);
+    expect(config.velocity.rampTo).toBe(1);
+    expect(["fast", "normal"]).toContain(config.velocity.snap);
   });
 
   it("engine v1 building: seed 1, 1% fill tolerance, beat/drop weights, step hold (M7, Stage 07)", () => {

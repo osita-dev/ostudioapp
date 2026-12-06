@@ -49,6 +49,8 @@ const SPEEDS: Option[] = [
   { id: "normal", label: "Normal", ref: { id: "normal" } },
   { id: "slow", label: "Slow", ref: { id: "slow" } },
   { id: "fast", label: "Fast", ref: { id: "fast" } },
+  // P2-M8: the velocity ramp (engine refits sweepSec to the slot length).
+  { id: "ramp", label: "Ramp", ref: { id: "ramp" } },
 ];
 
 const CAMERAS: Option[] = [

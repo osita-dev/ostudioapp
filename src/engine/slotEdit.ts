@@ -141,7 +141,23 @@ export function speedRefit(
   if (nextSpan > media.duration) nextSpan = r6(Math.max(0, media.duration));
   const sourceIn = r6(Math.min(slot.sourceIn, Math.max(0, media.duration - nextSpan)));
   const sourceOut = r6(sourceIn + nextSpan);
-  return { speed: nextSpeed, sourceIn, sourceOut, duration: r6(nextSpan / rate) };
+  const duration = r6(nextSpan / rate);
+  // P2-M8: a ramp's sweep spans the whole slot, so it re-times with the
+  // refit (the builder's invariant: sweepSec = duration); a bare id picks up
+  // the config defaults so the stored ref says what it will render.
+  const speed: PresetRef =
+    nextSpeed.id === "ramp"
+      ? {
+          ...nextSpeed,
+          params: {
+            from: config.velocity.slowRate,
+            to: config.velocity.rampTo,
+            ...nextSpeed.params,
+            sweepSec: duration,
+          },
+        }
+      : nextSpeed;
+  return { speed, sourceIn, sourceOut, duration };
 }
 
 /**
@@ -183,6 +199,12 @@ export function applyTrim(slots: readonly Slot[], index: number, next: TrimValue
     sourceIn: r6(next.sourceIn),
     sourceOut: r6(next.sourceOut),
     duration: r6(next.duration),
+    // P2-M8: a trim re-times the slot, so a ramp's sweep follows it and
+    // still completes exactly at the slot's end (sweepSec = duration).
+    speed:
+      slot.speed.id === "ramp"
+        ? { ...slot.speed, params: { ...slot.speed.params, sweepSec: r6(next.duration) } }
+        : slot.speed,
   };
   return reflow(out);
 }

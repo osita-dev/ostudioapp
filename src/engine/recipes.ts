@@ -73,6 +73,8 @@ const catalog: Recipe[] = [
     defaultEnergy: 80,
     // P2-M7 cut list: Tier-1 (bass) share of planned cuts in hard sections.
     cutRatio: [0.9, 0.1],
+    // P2-M8: ER-11 velocity — Hype's hits list names velocity edits (line 116).
+    velocity: true,
     musicRequired: true,
     fallbackBpm: 128, // Stage 05: "use a 128 BPM tempo grid" without a track
     keepOrderDefault: false,

@@ -2,6 +2,67 @@
 
 All notable changes to O Studio, newest first. Format follows Keep a Changelog loosely.
 
+## [0.20.0] — 2026-12-06 — P2-M8 Velocity edits: slow → ramp → snap around the drop
+
+### Added
+
+- **Velocity ramp preset** (`presets/speed.ts`, registry id `ramp`): the rate sweeps
+  linearly from `from` to `to` over `sweepSec` seconds of slot time and holds `to`
+  after it — a pure function of time like every preset. `integrateRate` is the ONE
+  integral of a speed curve every consumer reads (∫ rate dt from 0: exact for flat
+  rates, exact for ramps, 3-point Simpson for anything curvier, 1× for unknown ids).
+- **Recipe allowance + tunables** (`Recipe.velocity`, `config.velocity`): the recipe
+  opts in — only Hype's brief names velocity edits (addendum line 116) — while
+  `config.velocity` carries `slowRate 0.4`, `snapRate 2`, `snap "fast"`, `rampTo 1`,
+  `enabled` (all DEFAULT from "slow (about 0.4x) … then fast (about 2x) or normal
+  on the drop"; the kill switch is how the grid-unbroken test proves the pass is
+  an overlay).
+- **The velocity pass** (`engine/build.ts applyVelocity`): runs after placement when
+  the recipe allows it and the arc pinned a drop — every video slot in the build
+  section running into the drop plays at `slowRate`, the slot whose END sits on the
+  drop ramps across its own duration (`sweepSec = duration`), the slot STARTING on
+  the drop snaps to the configured rate. Only speed refs move (starts, durations and
+  the cut list are final by then, so the beat grid cannot move — the done-when);
+  each overridden slot's source window is then re-sized to `duration × refRate` capped
+  at the window the builder chose (photos — no source timeline — and locked slots
+  are left alone).
+- **Preview follows the curve** (`render/previewPlayer.ts`): video elements play at
+  the slot's instantaneous rate (`speedRateAt`, clamped by the new
+  `config.playback.minRate…maxRate`) instead of drifting into a re-seek every
+  `syncThresholdMs` — a 0.4× stretch or the ramp itself now plays smoothly; drift
+  correction stays as the safety net.
+- **Export frame blending** (`render/exportTextures.ts`, gated in `exportRenderer`):
+  while a slot plays slower than real time the held sample crossfades toward the
+  next decoded one by where the target sits between them, so slow motion fills the
+  gaps a held frame would repeat. Gate = `speedRateAt < 1` and no freeze covering the
+  time; 1× and faster keep the exact Phase 1 pixels, a freeze holds one sample like
+  preview does.
+- **Shared rules exported** (`render/timeline.ts`): `sourceTimeAt` now integrates the
+  speed curve (flat rates collapse to the Phase 1 line, byte-exact), plus
+  `speedRateAt` (instantaneous — preview's playbackRate and export's blend gate read
+  the same number) and `freezeCovering` (the one freeze rule both paths read).
+- **Ramp keeps its invariant through edits** (`engine/slotEdit.ts`): `speedRefit`
+  re-times `sweepSec` to the refitted duration and writes the config defaults into a
+  bare ramp ref; `applyTrim` re-syncs `sweepSec` after a manual re-trim — the sweep
+  always completes exactly at the slot's end.
+- **Offline mix speaks the average rate** (`audio/offlineMix.ts`): clip audio now
+  uses the integral over the slot ÷ duration — flat presets byte-identical to before
+  (rate at t=0 IS their average), a ramp plays its mean, so sound consumes the same
+  source span the picture shows.
+- **Slot panel**: the Speed row registers `ramp` ("Ramp") so a velocity slot reads
+  back as what it is instead of falling through to "None"; the Speed drawer's three
+  flat options are unchanged (picking any flat speed is an explicit user override).
+- **Tests**: `tests/velocity.test.ts` — the slow/ramp/snap wiring on a real Hype
+  build, grid-unbroken with the kill switch off (identical starts, durations and
+  trims, in legacy AND cut mode), window = the curve's integral, the parity test
+  (preview's continuous times and export's frame walk read the one ramp integral
+  against its closed form, monotonic, freeze composing), the shared rate behind
+  playbackRate + blend gate, and the Hype-only allowance; ramp refit/trim sync in
+  `tests/slotEdit.test.ts`; `config.velocity` + the playback clamps in
+  `tests/config.test.ts`.
+
+Verification: lint 0 · tsc 0 · unit 353/353 (28 files) · build 0 · e2e 39/39.
+
 ## [0.19.0] — 2026-12-06 — P2-M7 Cut-based engine: three-band onsets, cut list, slots from cuts
 
 ### Added

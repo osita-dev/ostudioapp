@@ -22,6 +22,7 @@ import {
   activeSlotIndex,
   projectDuration,
   sourceTimeAt,
+  speedRateAt,
   transitionOverlap,
 } from "./timeline";
 
@@ -312,6 +313,16 @@ export class PreviewPlayer {
       // Freeze (P2-M2): hold the source frame the freeze started on — the
       // same rule export walks, so both paths show identical held pixels.
       const desired = sourceTimeAt(target, t, project.hits);
+      // P2-M8: the element advances at the slot's own speed — a 0.4×
+      // stretch or a ramp plays smoothly instead of drifting into a re-seek
+      // every sync threshold (which would tear the ramp apart). The drift
+      // correction below stays as the safety net, and slow-motion clip
+      // audio matches the offline mix's playback-rate rule.
+      const rate = Math.min(
+        Math.max(speedRateAt(target, t), config.playback.minRate),
+        config.playback.maxRate,
+      );
+      if (video.playbackRate !== rate) video.playbackRate = rate;
       if (Math.abs(video.currentTime - desired) > config.playback.syncThresholdMs / 1000) {
         try {
           video.currentTime = desired; // picture follows the audio clock

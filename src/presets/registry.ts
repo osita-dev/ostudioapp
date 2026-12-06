@@ -6,7 +6,7 @@
  */
 import { cameraNone, cameraPullOut, cameraPushIn, type CameraPreset } from "./camera";
 import { transitionCut, transitionFade, transitionWhip, type TransitionPreset } from "./transitions";
-import { speedFast, speedNormal, speedSlow, type SpeedPreset } from "./speed";
+import { speedFast, speedNormal, speedRamp, speedSlow, type SpeedPreset } from "./speed";
 import {
   glitchEffect,
   grainEffect,
@@ -43,6 +43,8 @@ const speed: Record<string, SpeedPreset> = {
   normal: speedNormal,
   slow: speedSlow,
   fast: speedFast,
+  // P2-M8: velocity ramp — resolved like every preset, wired by the builder.
+  ramp: speedRamp,
 };
 
 /** M12: effect ids every UI list must draw from (Stage 14: registered only). */

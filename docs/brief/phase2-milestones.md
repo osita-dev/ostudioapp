@@ -285,6 +285,46 @@ export keeps frame blending.
 **Done when:** a Hype edit shows a clean ramp around the drop in preview and export, with a
 parity test and the beat grid unbroken.
 
+*(New `tests/velocity.test.ts` (11 tests), ramp refit/trim sync in `tests/slotEdit.test.ts`,
+`config.velocity` + playback clamps in `tests/config.test.ts` + suite: lint 0 · tsc 0 ·
+unit 353/353 (28 files) · build 0 · e2e 39/39, 2026-12-06. All done-when lines met: a Hype
+build with a detected drop plays the build section at 0.4×, the slot whose end sits on the
+drop ramps 0.4→1 across its own duration, and the slot starting on the drop snaps to 2× —
+preview plays it cleanly because video elements now follow the slot's instantaneous rate
+(`speedRateAt`, clamped) instead of re-seeking every 120 ms, and export renders it with
+frame blending while slower than 1× (held sample crossfaded toward the next by where the
+target sits between them); the parity test pins the ONE integral both paths read —
+`sourceTimeAt → integrateRate` — against the ramp's closed form at preview's times and
+export's frame walk, monotonic, with freeze composing on top; the beat grid is unbroken
+because the pass runs after placement: with `velocity.enabled` flipped off the same inputs
+give byte-identical starts, durations and trims (legacy AND cut mode) while only the
+speeds differ, and durations still tile the 30 s target exactly.
+**DEFAULTS flagged for the owner:** `config.velocity` = `slowRate 0.4`, `snapRate 2`,
+`snap "fast"` (the brief says "fast (about 2x) **or** normal" — we snap fast so the drop
+reads as a snap), `rampTo 1` (the ramp reaches normal by the drop, so the snap stays a
+discontinuity), `enabled true` (the kill switch the grid test proves against); the
+allowance is `Recipe.velocity` on **Hype only** — the only brief that names velocity
+edits — and velocity needs a detected drop (no drop → flat speeds, any recipe); geometry:
+"slow before the drop" = the build section running into it (hook and peak keep their
+seeded style picks), the ramp = the single slot ending on the drop, the snap = the slot
+starting on it; photos (no source timeline) and locked slots (FR-16) are never touched;
+each overridden slot's window is re-sized to `duration × refRate` capped at the chosen
+window — a window too short for 2× holds the last frame, the same clamp Phase 1's fast
+picks already use; preview clamps element rate to `playback.minRate 1/16 … maxRate 16`,
+and its active-clip audio follows the instantaneous rate while the export mix plays the
+slot's AVERAGE rate (ends aligned; the mid-slot difference is bounded by the ramp's
+spread); export blending gates on `speedRateAt < 1` with no freeze covering the time, so
+1×/fast exports keep their exact Phase 1 pixels; any flat speed pick from the drawer or
+panel still replaces a velocity curve as a user override (one undo step), and the slot
+panel shows/`offers` "Ramp" with `sweepSec` re-timed by the refit and by `applyTrim`
+(the invariant `sweepSec = duration` is what makes `refRate(ramp)` = mean exact);
+`integrateRate` falls back to 3-point Simpson for any future non-linear curve, shared by
+preview and export either way. LATER: Cinematic's "speed ramps on the strongest moments"
+(07-system-behavior line 37) as a second recipe allowance; dedicated curve support in
+window editing (agreed-adjustments §4 keeps window editing on constant-rate slots;
+trims already re-sync the sweep, full curve-window work waits); a Speed-drawer ramp chip.
+No git run by the agent; all work uncommitted.)*
+
 ## P2-M9 — Kinetic text, Details and end card
 
 - Details sheet: title, subtitle/call-to-action, optional logo (imported as media), stored

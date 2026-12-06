@@ -121,6 +121,15 @@ export interface Recipe {
    */
   cutRatio?: [number, number];
   /**
+   * P2-M8 (ER-11): this recipe may carry velocity edits — with an arc and a
+   * detected drop the builder plays the build section slow, ramps the slot
+   * running into the drop and snaps the drop slot (rates: config.velocity).
+   * This is the allowance only; the arc's build/peak geometry owns where.
+   * Absent = flat speeds only, the Phase 1 rule (only Hype's brief lists
+   * velocity edits, addendum line 116).
+   */
+  velocity?: boolean;
+  /**
    * Sound flags (P2-M6 completes the mapping): `sfxEnabled` is the Sound
    * drawer's switch (P2-M10), `crowdLevel` the relative room/crowd presence
    * (audible-crowd recipes sit high; the ambience track itself is LATER).

@@ -57,7 +57,7 @@ export class ExportTextures implements StageTextureSource {
   }
 
   /** Make sure the item's texture covers `sourceTime` (photos ignore it). */
-  async ensure(item: PoolItem, sourceTime: number): Promise<void> {
+  async ensure(item: PoolItem, sourceTime: number, blend = false): Promise<void> {
     if (item.kind === "photo") {
       await this.ensurePhoto(item);
       return;
@@ -73,7 +73,7 @@ export class ExportTextures implements StageTextureSource {
     }
     if (!state) state = await this.openClip(item);
     await this.advanceTo(state, sourceTime);
-    this.drawFrame(state);
+    this.drawFrame(state, blend ? ExportTextures.blendAlpha(state, sourceTime) : 0);
     state.lastTarget = sourceTime;
   }
 
@@ -148,7 +148,7 @@ export class ExportTextures implements StageTextureSource {
     return result.done ? null : result.value;
   }
 
-  private drawFrame(state: ClipState): void {
+  private drawFrame(state: ClipState, alpha = 0): void {
     const sample = state.held;
     if (!sample) return;
     const width = sample.displayWidth;
@@ -176,7 +176,27 @@ export class ExportTextures implements StageTextureSource {
     // VideoSample.draw applies rotation and flip metadata itself, so every
     // orientation lands exactly as the preview shows it.
     sample.draw(context, 0, 0, width, height);
+    // P2-M8 frame blending: while the slot plays slower than real time the
+    // held sample crossfades into the next decoded one (alpha = where the
+    // target sits between them), filling the gaps a held frame would repeat.
+    // 1× and faster pass alpha 0, so their pixels stay exactly Phase 1.
+    const next = state.next;
+    if (alpha > 0 && next && next.displayWidth === width && next.displayHeight === height) {
+      context.globalAlpha = alpha;
+      next.draw(context, 0, 0, width, height);
+      context.globalAlpha = 1;
+    }
     texture.source.update();
+  }
+
+  /** How far the target sits toward the next sample — the blend weight. */
+  private static blendAlpha(state: ClipState, target: number): number {
+    const held = state.held;
+    const next = state.next;
+    if (!held || !next) return 0;
+    const span = next.timestamp - held.timestamp;
+    if (span <= TIME_EPSILON) return 0;
+    return Math.min(1, Math.max(0, (target - held.timestamp) / span));
   }
 
   private async ensurePhoto(item: PoolItem): Promise<void> {

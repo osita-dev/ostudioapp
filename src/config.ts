@@ -282,6 +282,10 @@ export const config = {
     syncThresholdMs: 120,
     loadTimeoutMs: 10000,
     imageCacheSize: 12,
+    // P2-M8: preview video elements follow the slot's instantaneous speed
+    // (velocity ramps), clamped to the browser-safe range a <video> handles.
+    minRate: 1 / 16,
+    maxRate: 16,
   },
 
   /**
@@ -390,6 +394,23 @@ export const config = {
     whipSec: 0.18, // whip cross-slot length (P2-M4, Stage 07 whip transitions)
     slowRate: 0.8, // slower speed (stretch / cinematic breathing)
     fastRate: 1.6, // fast montage slices
+  },
+
+  /**
+   * Velocity edits (P2-M8, addendum "Velocity edits" / ER-11): speed curves
+   * around the arc's drop. The brief's own words are "about 0.4x" before the
+   * drop and "about 2x or normal on the drop" (DEFAULT: slowRate 0.4,
+   * snapRate 2 with snap "fast" — the recipe allowance opts recipes in, none
+   * but Hype does). rampTo is the rate the build's ramp reaches by the drop
+   * (DEFAULT 1 = normal, so the snap on the drop still reads as a snap);
+   * every slot keeps its duration — only which source seconds play changes.
+   */
+  velocity: {
+    enabled: true,
+    slowRate: 0.4,
+    snapRate: 2,
+    snap: "fast" as "fast" | "normal",
+    rampTo: 1,
   },
 
   /**

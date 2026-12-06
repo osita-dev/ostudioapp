@@ -25,8 +25,10 @@ import { exportFrameCount, exportFrameTime } from "./exportSchedule";
 import type { PoolItem } from "./mediaPool";
 import {
   activeSlotIndex,
+  freezeCovering,
   projectDuration,
   sourceTimeAt,
+  speedRateAt,
   transitionOverlap,
 } from "./timeline";
 
@@ -142,7 +144,16 @@ export async function exportProject(request: ExportRequest): Promise<void> {
         const item = byId.get(visibleSlot.mediaId);
         if (!item) continue;
         const sourceTime = item.kind === "video" ? sourceTimeAt(visibleSlot, time, project.hits) : 0;
-        await textures.ensure(item, sourceTime);
+        // P2-M8 frame blending: while the slot plays slower than real time
+        // the held sample crossfades toward the next one, so a 0.4× stretch
+        // or a ramp renders as a clean slow ramp instead of stepping. 1× and
+        // faster keep the exact Phase 1 frames (blend stays off), and a
+        // freeze holds one sample like preview does.
+        const blend =
+          item.kind === "video" &&
+          speedRateAt(visibleSlot, time) < 1 &&
+          !freezeCovering(project.hits, time);
+        await textures.ensure(item, sourceTime, blend);
       }
       textures.releaseExcept(visible.map((visibleSlot) => visibleSlot.mediaId));
 

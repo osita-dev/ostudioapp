@@ -360,12 +360,17 @@ export function buildProject(inputs: BuildInputs, parts?: BuildParts): Project {
   // from the previous cut, so the cuts stay on the grid (the first slot
   // starts at the timeline's 0, which the music phase may not sit on).
   const slots: Slot[] = [];
+  // P2-M8: each placement's window end, kept so the velocity pass can
+  // re-size a slot's source window when it changes the speed (below).
+  const windowEnds = new Map<string, number>();
   let t = 0;
   for (const p of placed) {
     const start = r6(t);
     t = r6(t + p.duration);
+    const id = `slot-${slots.length}`;
+    if (p.window) windowEnds.set(id, r6(p.window.end));
     slots.push({
-      id: `slot-${slots.length}`,
+      id,
       mediaId: p.item.id,
       start,
       duration: p.duration,
@@ -489,6 +494,15 @@ export function buildProject(inputs: BuildInputs, parts?: BuildParts): Project {
       slot.sectionRole = sectionAt(arc.sections, slot.start)?.role ?? null;
       slot.beatRole = beatRoleFor(slot, grid, hits, arc.drop);
     }
+  }
+
+  // P2-M8 velocity (addendum "Velocity edits", ER-11): with the recipe's
+  // allowance the arc's build plays at the slow rate, the slot running into
+  // the drop ramps across its own duration and the drop slot snaps — and
+  // that is ALL it does: starts, durations and the cut list are final here,
+  // so the beat grid cannot move (the done-when's "grid unbroken").
+  if (recipe?.velocity && config.velocity.enabled && arc?.drop != null) {
+    applyVelocity(slots, arc, items, windowEnds);
   }
 
   return {
@@ -1287,6 +1301,14 @@ function headroom(p: Placement): number {
 export function refRate(ref: PresetRef): number {
   if (ref.id === "slow") return ref.params?.rate ?? config.presets.slowRate;
   if (ref.id === "fast") return ref.params?.rate ?? config.presets.fastRate;
+  if (ref.id === "ramp") {
+    // P2-M8: the sweep spans the whole slot (sweepSec = duration, the
+    // builder's invariant), so the mean over the sweep IS the slot's
+    // average rate — the number window sizing, refits and headroom speak.
+    const from = ref.params?.from ?? config.velocity.slowRate;
+    const to = ref.params?.to ?? config.velocity.rampTo;
+    return (from + to) / 2;
+  }
   return 1;
 }
 
@@ -1294,6 +1316,69 @@ export function refRate(ref: PresetRef): number {
 function speedRefFor(rate: number): PresetRef {
   if (rate === 1) return { id: "normal" };
   return { id: rate < 1 ? "slow" : "fast", params: { rate } };
+}
+
+/**
+ * P2-M8 velocity pass (addendum "Velocity edits", ER-11): build → ramp →
+ * snap around the arc's drop. The build section that runs into the drop
+ * plays at config.velocity.slowRate, the slot whose END sits on the drop
+ * ramps over its own duration (sweepSec = duration), and the slot STARTING
+ * on the drop snaps to the configured rate. Only speed refs move — every
+ * start and duration is already final, which is what keeps the beat grid
+ * unbroken — then each overridden slot's source window is re-sized to
+ * `duration × refRate` capped at the window the builder chose (the clamp
+ * Phase 1's fast picks already use, so a short clip holds its last frame
+ * instead of running dry). Photos (no source timeline) and locked slots
+ * (FR-16) are left alone.
+ */
+function applyVelocity(
+  slots: Slot[],
+  arc: ArcPlan,
+  items: readonly BuildMediaInput[],
+  windowEnds: ReadonlyMap<string, number>,
+): void {
+  const drop = arc.drop;
+  if (drop == null) return;
+  const kind = new Map(items.map((item) => [item.id, item.kind]));
+  const onDrop = (t: number) => Math.abs(t - drop) < 1e-3;
+  // The build section that runs INTO the drop (repeats on long tracks lay
+  // later builds after it — those stay flat).
+  const build = arc.sections.find((section) => section.role === "build" && onDrop(section.end));
+  const rampIndex = slots.findIndex((slot) => onDrop(slot.start + slot.duration));
+
+  for (let index = 0; index < slots.length; index += 1) {
+    const slot = slots[index] as Slot;
+    if (slot.locked || kind.get(slot.mediaId) !== "video") continue;
+    let next: PresetRef;
+    if (index === rampIndex) {
+      next = {
+        id: "ramp",
+        params: {
+          from: config.velocity.slowRate,
+          to: config.velocity.rampTo,
+          sweepSec: r6(slot.duration),
+        },
+      };
+    } else if (onDrop(slot.start)) {
+      next =
+        config.velocity.snap === "normal"
+          ? { id: "normal" }
+          : { id: "fast", params: { rate: config.velocity.snapRate } };
+    } else if (
+      build &&
+      slot.start >= build.start - 1e-3 &&
+      slot.start + slot.duration <= build.end + 1e-3
+    ) {
+      next = { id: "slow", params: { rate: config.velocity.slowRate } };
+    } else {
+      continue;
+    }
+    slot.speed = next;
+    const windowEnd = windowEnds.get(slot.id);
+    if (windowEnd != null) {
+      slot.sourceOut = r6(Math.min(slot.sourceIn + slot.duration * refRate(next), windowEnd));
+    }
+  }
 }
 
 /**
