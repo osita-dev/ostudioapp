@@ -82,7 +82,7 @@ describe("sample project", () => {
     const project = buildSampleProject([], { now: 0 });
     expect(project.slots).toEqual([]);
     expect(project.mediaIds).toEqual([]);
-    expect(project.version).toBe(1);
+    expect(project.version).toBe(2); // v2: Phase 2 fields (P2-M2)
   });
 
   it("starts a video at its analysed best window (M4, FR-9)", () => {

@@ -12,7 +12,18 @@ const SR = 48000;
 
 describe("synthSfx", () => {
   it("renders every shipped file at its documented length", () => {
-    expect(SFX_FILES).toEqual(["whoosh.wav", "hit.wav", "riser.wav", "impact.wav"]);
+    // v1 set: 4 transition sounds (Phase 1) + 5 accent sounds (P2-M3, M15).
+    expect(SFX_FILES).toEqual([
+      "whoosh.wav",
+      "hit.wav",
+      "riser.wav",
+      "impact.wav",
+      "shutter.wav",
+      "click.wav",
+      "pop.wav",
+      "swell.wav",
+      "sting.wav",
+    ]);
     for (const file of SFX_FILES) {
       const pcm = synthSfx(file, SR);
       expect(pcm).not.toBeNull();
@@ -37,13 +48,13 @@ describe("synthSfx", () => {
       if (!pcm) continue;
       let max = 0;
       let energy = 0;
+      let ok = true;
       for (const sample of pcm) {
-        expect(Number.isFinite(sample)).toBe(true);
-        expect(sample).toBeGreaterThanOrEqual(-1);
-        expect(sample).toBeLessThanOrEqual(1);
+        if (!Number.isFinite(sample) || sample < -1 || sample > 1) ok = false;
         max = Math.max(max, Math.abs(sample));
         energy += sample * sample;
       }
+      expect(ok).toBe(true);
       // Normalised to the module's 0.9 peak and clearly audible.
       expect(max).toBeCloseTo(0.9, 3);
       expect(energy / pcm.length).toBeGreaterThan(1e-4);
@@ -61,5 +72,44 @@ describe("synthSfx", () => {
     expect(isSfxFile("laugh.wav")).toBe(false);
     expect(isSfxFile("hit.wav")).toBe(true);
     expect(sfxSeconds("laugh.wav")).toBe(0);
+  });
+});
+
+describe("sfx variants (P2-M3: never the same twice)", () => {
+  it("a variant is deterministic but genuinely different from the base", () => {
+    for (const file of SFX_FILES) {
+      const base = synthSfx(file, SR, 0);
+      const v1 = synthSfx(file, SR, 1);
+      const v1Again = synthSfx(file, SR, 1);
+      expect(Array.from(v1 ?? [])).toEqual(Array.from(v1Again ?? []));
+      expect(Array.from(v1 ?? [])).not.toEqual(Array.from(base ?? []));
+    }
+  });
+
+  it("every variant stays bounded, normalised and audible", () => {
+    for (const file of SFX_FILES) {
+      for (const variant of [0, 2, 3]) {
+        const pcm = synthSfx(file, SR, variant);
+        expect(pcm).not.toBeNull();
+        if (!pcm) continue;
+        let max = 0;
+        let energy = 0;
+        let ok = true;
+        for (const sample of pcm) {
+          if (!Number.isFinite(sample) || sample < -1 || sample > 1) ok = false;
+          max = Math.max(max, Math.abs(sample));
+          energy += sample * sample;
+        }
+        expect(ok).toBe(true);
+        expect(max).toBeCloseTo(0.9, 3);
+        expect(energy / pcm.length).toBeGreaterThan(1e-4);
+      }
+    }
+  });
+
+  it("omitting the variant renders the base exactly", () => {
+    expect(Array.from(synthSfx("shutter.wav", SR) ?? [])).toEqual(
+      Array.from(synthSfx("shutter.wav", SR, 0) ?? []),
+    );
   });
 });

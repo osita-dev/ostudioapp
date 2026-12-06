@@ -19,6 +19,7 @@
  */
 import { config } from "@/config";
 import { fillFor, refRate, r6 } from "./build";
+import { videoFloorSec } from "./cutPatterns";
 import type { AnalysisWindow, PresetRef, Slot } from "./types";
 
 /** What a manual edit knows about the slot's source (from MediaItem). */
@@ -57,10 +58,16 @@ export function reflow(slots: readonly Slot[]): Slot[] {
 }
 
 /** Duration facts for one media item: how the comfortable range applies. */
-function holdsFor(media: EditMedia): { min: number; max: number; fallback: number } {
-  return media.kind === "photo"
-    ? { min: config.holds.photo.min, max: config.holds.photo.max, fallback: config.holds.photo.default }
-    : { min: config.holds.video.min, max: config.holds.video.max, fallback: config.holds.video.default };
+function holdsFor(media: EditMedia, slotDuration?: number): { min: number; max: number; fallback: number } {
+  if (media.kind !== "photo") {
+    // P2-M4: a planner burst slot already sits below holds.video.min (3-8
+    // frames). For a slot in that state the gated burst floor is the floor
+    // (so trimming never fights the planner); normal slots keep the 1 s rule.
+    const short = slotDuration != null && slotDuration < config.holds.video.min;
+    const min = short ? Math.min(videoFloorSec(), slotDuration as number) : config.holds.video.min;
+    return { min, max: config.holds.video.max, fallback: config.holds.video.default };
+  }
+  return { min: config.holds.photo.min, max: config.holds.photo.max, fallback: config.holds.photo.default };
 }
 
 /**
@@ -74,7 +81,7 @@ export function trimAfterDrag(
   side: "left" | "right",
   deltaSec: number,
 ): TrimValues {
-  const holds = holdsFor(media);
+  const holds = holdsFor(media, slot.duration);
 
   if (media.kind === "photo") {
     // No source timeline: the head handle shrinks the hold as it moves in,
@@ -126,7 +133,7 @@ export function speedRefit(
   if (media.kind !== "video") {
     return { speed: nextSpeed, sourceIn: slot.sourceIn, sourceOut: slot.sourceOut, duration: slot.duration };
   }
-  const holds = holdsFor(media);
+  const holds = holdsFor(media, slot.duration);
   const rate = refRate(nextSpeed);
   const span = Math.max(0, slot.sourceOut - slot.sourceIn);
   const wanted = clamp(span / rate, holds.min, holds.max);
@@ -269,5 +276,8 @@ export function makeAddedSlot(
     transitionOut: null,
     sfx: null,
     fill: fillFor(media),
+    // Added by hand outside the plan — the next build's planner assigns roles.
+    sectionRole: null,
+    beatRole: null,
   };
 }

@@ -109,14 +109,63 @@ describe("migrate", () => {
     if (!migrated.ok) return;
     expect(migrated.data.version).toBe(DRAFT_VERSION);
     expect(migrated.data.mix).toEqual(config.sound.defaults);
+    // v2 (P2-M2): the Phase 2 fields arrive planner-ready.
+    expect(migrated.data.recipeId).toBe("auto");
+    expect(migrated.data.resolved).toBeNull();
+    expect(migrated.data.flavorId).toBe("");
+    expect(migrated.data.energy).toBe(config.recipes.defaultEnergy);
+    expect(migrated.data.sections).toEqual([]);
+    expect(migrated.data.hits).toEqual([]);
+    expect(migrated.data.sfx).toEqual([]);
+    expect(migrated.data.details).toEqual({});
     expect(
-      (migrated.data.slots as Record<string, unknown>[]).every((slot) => slot.sfx === null),
+      (migrated.data.slots as Record<string, unknown>[]).every(
+        (slot) =>
+          slot.sfx === null && slot.sectionRole === null && slot.beatRole === null,
+      ),
     ).toBe(true);
 
     // …and the migrated record validates as a Project.
     const parsed = parseDraft(old);
     expect(parsed.ok).toBe(true);
     if (parsed.ok) expect(parsed.project.slots[0]!.sfx).toBeNull();
+  });
+
+  it("upgrades an exact v1 draft one step to the Phase 2 shape (P2-M2)", () => {
+    const v1 = JSON.parse(JSON.stringify(buildSampleProject(MEDIA))) as Record<string, unknown>;
+    v1.version = 1;
+    for (const key of [
+      "recipeId",
+      "resolved",
+      "flavorId",
+      "energy",
+      "sections",
+      "hits",
+      "sfx",
+      "details",
+    ]) {
+      delete v1[key];
+    }
+    for (const slot of v1.slots as Record<string, unknown>[]) {
+      delete slot.sectionRole;
+      delete slot.beatRole;
+    }
+
+    const migrated = migrateDraft(v1);
+    expect(migrated.ok).toBe(true);
+    if (!migrated.ok) return;
+    expect(migrated.data.version).toBe(2);
+    expect(migrated.data.recipeId).toBe("auto");
+    expect(migrated.data.energy).toBe(config.recipes.defaultEnergy);
+
+    const parsed = parseDraft(v1);
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.project.hits).toEqual([]);
+      expect(parsed.project.details).toEqual({});
+      expect(parsed.project.slots[0]!.sectionRole).toBeNull();
+      expect(parsed.project.slots[0]!.beatRole).toBeNull();
+    }
   });
 
   it("refuses a record from a newer version instead of guessing", () => {

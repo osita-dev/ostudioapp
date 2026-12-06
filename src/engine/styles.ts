@@ -5,9 +5,9 @@
  *
  * Only preset ids the renderer supports may appear in `allowed` (Stage 14
  * rule 2). M12 filled the effects lists (shake/glitch for Energetic, grain/
- * vignette for Cinematic); `look` (grade presets — snap zoom, flash and
- * whip-pan, halation and warm grade) still ships empty because no look
- * renderer exists. The sfx maps arrived with M10 (FR-23): each
+ * vignette for Cinematic); P2-M5 filled `look` (the color grade the shared
+ * stage renders - a recipe's own look wins, these lists are the fallback
+ * for projects built without one). The sfx maps arrived with M10 (FR-23): each
  * transition points at one of audio/synth.ts's sound files, and the
  * builder derives Slot.sfx from it (Stage 08: "transition id -> sound
  * file"). The selection rules over them (weighted placement of heavy
@@ -34,12 +34,12 @@ const energetic: StylePreset = {
     // so the builder's cap keeps them to maxHeavyEffectRatio of the slots
     // and the rest carry no effect.
     effects: [{ id: "shake" }, { id: "glitch" }],
-    transitions: [{ id: "cut" }, { id: "fade" }], // flash / whip-pan with it
+    transitions: [{ id: "cut" }, { id: "fade" }, { id: "whip" }], // flash / whip-pan with it
     speed: [{ id: "normal" }, { id: "slow" }, { id: "fast" }],
     // Stage 07: Energetic ships "whoosh and hit sound effects" (FR-23).
-    sfx: { cut: "hit.wav", fade: "whoosh.wav" },
+    sfx: { cut: "hit.wav", fade: "whoosh.wav", whip: "whoosh.wav" },
   },
-  look: [], // bright punchy grade renders with the look presets
+  look: [{ id: "punchy" }], // P2-M5: bright punchy grade (Stage 07 look)
   maxHeavyEffectRatio: config.styles.energetic.maxHeavyEffectRatio,
   heavyEffectIds: ["shake", "glitch"],
 };
@@ -70,7 +70,7 @@ const cinematic: StylePreset = {
     // Stage 07: Cinematic ships "soft risers and impacts" (FR-23).
     sfx: { cut: "impact.wav", fade: "riser.wav" },
   },
-  look: [], // warm grade, grain and vignette render with the look presets
+  look: [{ id: "filmic" }], // P2-M5: warm filmic grade (Stage 07 look)
   maxHeavyEffectRatio: config.styles.cinematic.maxHeavyEffectRatio,
   heavyEffectIds: [],
 };

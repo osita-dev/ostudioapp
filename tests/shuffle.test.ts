@@ -19,7 +19,7 @@ import {
 } from "../src/engine/build";
 import { getStyle, listStyles } from "../src/engine/styles";
 import type { BeatMap, MediaAnalysis, Project } from "../src/engine/types";
-import { resolveCamera, resolveSpeed, resolveTransition } from "../src/presets/registry";
+import { resolveCamera, resolveLook, resolveSpeed, resolveTransition } from "../src/presets/registry";
 
 const photo = (id: string, width = 1080, height = 1920): BuildMediaInput => ({
   id,
@@ -280,9 +280,11 @@ describe("the second style: cinematic (M8, Stage 07)", () => {
     // slow motion only — the fast montage is energetic's (Stage 07 examples)
     expect(style.allowed.speed.map((ref) => ref.id)).not.toContain("fast");
     // M12: the steady looks the renderer ships (both light, so the heavy
-    // effect cap never touches them); the grade itself still renders empty.
+    // effect cap never touches them). P2-M5: the style's own grade is now
+    // the fallback look for projects built without a recipe.
     expect(style.allowed.effects.map((ref) => ref.id)).toEqual(["grain", "vignette"]);
-    expect(style.look).toEqual([]);
+    expect(style.look).toEqual([{ id: "filmic" }]);
+    for (const ref of style.look) expect(resolveLook(ref.id)).not.toBeNull();
     // M10 FR-23: cinematic ships the brief's "soft risers and impacts"
     // (Stage 07), pointing at audio/synth.ts's files.
     expect(style.allowed.sfx).toEqual({ cut: "impact.wav", fade: "riser.wav" });

@@ -4,14 +4,18 @@
  * it (FR-10) — with the length dropdown (Auto first, FR-4), greyed options
  * that keep their note (FR-5), and a single Build button. Tapping a greyed
  * option shows the three suggestions with the first pre-selected (FR-7/FR-8,
- * Flow B/C); Build applies the choice and the batch continues. No reference
- * screenshot exists for this screen, so it follows the brief's spec with
- * our established dark-sheet look (Stage 06); all rules live in the pure
- * engine/fitting module (Stage 12), all state in appStore (Stage 10).
+ * Flow B/C); Build applies the choice and the batch continues. P2-M5 adds
+ * the minimal Video Type row (ER-1): Auto first and selected plus one chip
+ * per recipe with a one-line description of the pick — store state, so
+ * confirmLength's signature never changed. No reference screenshot exists
+ * for this screen, so it follows the brief's spec with our established
+ * dark-sheet look (Stage 06); all rules live in the pure engine modules
+ * (fitting, recipes), all state in appStore (Stage 10).
  */
 import { useMemo, useState } from "react";
 import { Check, ChevronDown, ChevronUp } from "lucide-react";
 import { applyChoice, lengthOptions, type LengthOption } from "@/engine/fitting";
+import { listRecipes, type Recipe } from "@/engine/recipes";
 import { useAppStore } from "@/store/appStore";
 import { Button } from "@/ui/components/button";
 
@@ -49,14 +53,22 @@ const OptionRow = ({
 const LengthSheet = () => {
   const sheet = useAppStore((s) => s.lengthSheet);
   const confirmLength = useAppStore((s) => s.confirmLength);
+  const videoType = useAppStore((s) => s.videoType);
+  const setVideoType = useAppStore((s) => s.setVideoType);
 
   const options = useMemo(() => (sheet ? lengthOptions(sheet.items) : []), [sheet]);
+  const recipes = useMemo(() => listRecipes(), []);
   const [selectedId, setSelectedId] = useState("auto");
   const [listOpen, setListOpen] = useState(false);
   const [suggestionIndex, setSuggestionIndex] = useState(0);
 
   if (!sheet) return null;
   const selected = options.find((option) => option.id === selectedId) ?? options[0];
+  const activeRecipe: Recipe | null = recipes.find((row) => row.id === videoType) ?? null;
+  const chips = [
+    { id: "auto", label: "Auto" },
+    ...recipes.map((row) => ({ id: row.id, label: row.label })),
+  ];
 
   const pick = (option: LengthOption) => {
     setSelectedId(option.id);
@@ -148,6 +160,48 @@ const LengthSheet = () => {
             </div>
           </div>
         )}
+
+        {/* P2-M5 (ER-1): Video Type — Auto first, then the v1 recipes as
+            two-word chips, with the selected type's one-line description.
+            Store state, so Build still just calls confirmLength. */}
+        <div className="mt-4">
+          <div className="flex items-baseline justify-between">
+            <h3 className="text-sm font-semibold">Video Type</h3>
+            <p className="text-xs text-white/50">Optional</p>
+          </div>
+          <div
+            role="radiogroup"
+            aria-label="Video Type"
+            data-testid="video-type-row"
+            className="mt-2 flex gap-2 overflow-x-auto pb-1"
+          >
+            {chips.map((chip) => (
+              <button
+                key={chip.id}
+                type="button"
+                role="radio"
+                aria-checked={videoType === chip.id}
+                data-testid={`video-type-${chip.id}`}
+                onClick={() => setVideoType(chip.id)}
+                className={`shrink-0 rounded-full border px-3 py-1.5 text-xs font-medium transition active:scale-[0.98] ${
+                  videoType === chip.id
+                    ? "border-primary bg-primary text-primary-foreground"
+                    : "border-white/25 bg-white/5 text-white/70 hover:bg-white/10"
+                }`}
+              >
+                {chip.label}
+              </button>
+            ))}
+          </div>
+          <p
+            data-testid="video-type-description"
+            className="mt-1.5 text-xs leading-snug text-white/50"
+          >
+            {activeRecipe
+              ? activeRecipe.description
+              : "Auto picks a type from your footage and music."}
+          </p>
+        </div>
 
         <Button
           data-testid="length-build"

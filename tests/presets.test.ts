@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { config } from "../src/config";
 import { cameraNone, cameraPushIn } from "../src/presets/camera";
-import { transitionCut, transitionFade } from "../src/presets/transitions";
+import { transitionCut, transitionFade, transitionWhip } from "../src/presets/transitions";
 import { speedNormal } from "../src/presets/speed";
 import { resolveCamera, resolveSpeed, resolveTransition } from "../src/presets/registry";
 
@@ -44,6 +44,20 @@ describe("presets: pure functions of time (Stage 10)", () => {
     expect(transitionCut.alpha(0, {})).toBe(1);
   });
 
+  it("whip snaps the incoming slot in over the middle of a short overlap (P2-M4)", () => {
+    expect(transitionWhip.overlapSec({})).toBe(config.presets.whipSec);
+    expect(transitionWhip.alpha(0, {})).toBe(0);
+    expect(transitionWhip.alpha(config.presets.whipSec, {})).toBe(1);
+    // holds the outgoing shot, then swaps fast: low early, high late, bounded
+    expect(transitionWhip.alpha(0.1 * config.presets.whipSec, {})).toBeLessThan(0.05);
+    expect(transitionWhip.alpha(0.5 * config.presets.whipSec, {})).toBeGreaterThan(0.45);
+    for (let t = -0.2; t <= 1; t += 0.05) {
+      const alpha = transitionWhip.alpha(t * config.presets.whipSec, {});
+      expect(alpha).toBeGreaterThanOrEqual(0);
+      expect(alpha).toBeLessThanOrEqual(1);
+    }
+  });
+
   it("speed normal is rate 1 at any time", () => {
     expect(speedNormal(0, {}).rate).toBe(1);
     expect(speedNormal(99, {}).rate).toBe(1);
@@ -54,6 +68,7 @@ describe("presets: pure functions of time (Stage 10)", () => {
     expect(resolveCamera("push-in")).toBe(cameraPushIn);
     expect(resolveTransition("cut")).toBe(transitionCut);
     expect(resolveTransition("fade")).toBe(transitionFade);
+    expect(resolveTransition("whip")).toBe(transitionWhip); // P2-M4
     expect(resolveSpeed("normal")).toBe(speedNormal);
     expect(resolveCamera("warp")).toBeNull();
     expect(resolveTransition("warp")).toBeNull();

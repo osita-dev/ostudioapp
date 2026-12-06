@@ -34,6 +34,130 @@ export interface StylePreset {
   heavyEffectIds: string[];
 }
 
+/**
+ * Phase 2 (addendum Stage 04/08, P2-M2): the six planning semantics a recipe
+ * section carries. `role` is the planner's vocabulary; each recipe also keeps
+ * a display `label` (P1 — labels live on the recipe rules, not on Section).
+ */
+export type SectionRole = "hook" | "build" | "peak" | "breathe" | "body" | "outro";
+
+/**
+ * The five cut rhythms (addendum Stage 08). `burst` is the one deliberate
+ * off-grid exception: 3–8 frame cuts, gated by config.planner.cuts.burst.
+ */
+export type CutPattern = "steady" | "accelerating" | "burst" | "hold-then-hit" | "drop-cut";
+
+/** What a beat means to the hit planner (addendum Stage 08). */
+export type BeatRole = "accent" | "hit" | "drop" | "fill";
+
+/**
+ * One recipe's section rule (Stage 08): a share *range* of total length
+ * (the arc planner takes its midpoint — DEFAULT), the cut pattern and beat
+ * range inside it, and the share of cuts carrying a hit. `label` is P1's
+ * display name for markers (labels live on the recipe rules, not on
+ * Section); `minSec` optionally overrides the arc floor (P6).
+ */
+export interface SectionRule {
+  role: SectionRole;
+  label: string;
+  share: [number, number];
+  cutPattern: CutPattern;
+  beatsPerCut: [number, number];
+  hitDensity: number;
+  repeatOnLong?: boolean;
+  minSec?: number;
+}
+
+/** One recipe's hit type entry (Stage 08): how often and with what sounds. */
+export interface HitRule {
+  type: HitType;
+  weight: number;
+  sfxIds: string[];
+  heavy: boolean;
+}
+
+/**
+ * One v1 recipe as pure data (Stage 08). P2-M4 consumes `sections`, `hits`
+ * and `fallbackBpm`; P2-M5 fills the catalog and the Auto picker.
+ */
+export interface Recipe {
+  id: string;
+  label: string;
+  description: string;
+  flavors: { id: string; label: string; baseStyleId?: string }[];
+  defaultEnergy: number;
+  musicRequired: boolean;
+  fallbackBpm: number;
+  keepOrderDefault: boolean;
+  sections: SectionRule[];
+  hits: HitRule[];
+  look: PresetRef[];
+  text: { kinetic: boolean; endCard: boolean };
+  /**
+   * Sound flags (P2-M6 completes the mapping): `sfxEnabled` is the Sound
+   * drawer's switch (P2-M9), `crowdLevel` the relative room/crowd presence
+   * (audible-crowd recipes sit high; the ambience track itself is LATER).
+   * `sfx` overrides the style's transition sounds recipe-wide (addendum
+   * Stage 05 sound lines: Party's light pops, Showcase's light whooshes,
+   * Fashion's shutter on each cut); `sectionSfx` pins ONE sound to every
+   * transition inside a section role (Hype's burst hook = the same shutter
+   * on each burst cut, ER-10 CONFIRMED — the transition pool alternates, so
+   * a per-transition override could not say "each"). Precedence: section
+   * sound, recipe map, style map.
+   */
+  sound: {
+    sfxEnabled: boolean;
+    crowdLevel: number;
+    sfx?: Record<string, string>;
+    sectionSfx?: Partial<Record<SectionRole, string>>;
+  };
+}
+
+/**
+ * The v1 hit registry (addendum M14). `whip` is deliberately absent: the
+ * audit resolved whip to a *transition* preset (P2-M4), while glitch serves
+ * both as a slot effect and as a hit.
+ */
+export type HitType = "flash" | "snap-zoom" | "zoom-punch" | "shake" | "glitch" | "freeze";
+
+/** One stretch of the timeline the arc planner produced (Stage 08). */
+export interface Section {
+  role: SectionRole;
+  start: number;
+  end: number;
+}
+
+/**
+ * One one-shot hit event (Stage 08). `intensity` 0..1 scales every envelope,
+ * `duration` is the whole event window (attack + decay inside it), and the
+ * optional sound id attaches the audio accent the mixer plays (P2-M3).
+ */
+export interface Hit {
+  id: string;
+  type: HitType;
+  time: number;
+  duration: number;
+  slotId?: string;
+  intensity: number;
+  sfxId?: string;
+}
+
+/** One sound event on the unified sfx track (Stage 08, P5). */
+export interface SfxEvent {
+  id: string;
+  sfxId: string;
+  time: number;
+  gain: number;
+}
+
+/** The user's Details sheet text (Stage 06/08); all fields optional. */
+export interface Details {
+  title?: string;
+  subtitle?: string;
+  cta?: string;
+  logoMediaId?: string;
+}
+
 export interface Slot {
   id: string;
   mediaId: string;
@@ -48,6 +172,10 @@ export interface Slot {
   transitionOut: PresetRef | null;
   sfx: string | null;
   fill: "none" | "blur"; // blurred background for non-9:16 media
+  // P2-M2 additions (Stage 08). Nullable: the arc planner fills them in
+  // P2-M4; a project built or migrated before the planner carries null.
+  sectionRole: SectionRole | null;
+  beatRole: BeatRole | null;
 }
 
 export interface MixSettings {
@@ -158,4 +286,21 @@ export interface Project {
   music?: { mediaId: string; offset: number };
   mix: MixSettings;
   text: TextItem[];
+  // --- Phase 2 additions (addendum Stage 08, P2-M2) ---
+  /** The user's Video Type setting: 'auto' or a recipe id. */
+  recipeId: string;
+  /** What Auto resolved at the last build, with the reason shown in the UI (P4). */
+  resolved: { recipeId: string; reason: string } | null;
+  /** Recipe flavor id; '' = the recipe's base flavor until flavors land (P2-M5). */
+  flavorId: string;
+  /** Energy slider 0..100 (P3: 50 under Auto). */
+  energy: number;
+  /** Arc-planner output; empty until P2-M4 fills it at build. */
+  sections: Section[];
+  /** One-shot hit events (P2-M2+); empty until the hit planner runs. */
+  hits: Hit[];
+  /** The unified sound-effects timeline (P5, rendered in P2-M3). */
+  sfx: SfxEvent[];
+  /** The Details sheet (Stage 06); empty object when untouched. */
+  details: Details;
 }

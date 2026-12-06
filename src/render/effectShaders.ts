@@ -1,8 +1,8 @@
 /**
  * Custom GLSL fragment shaders (M12; Stage 11 tech stack: "custom GLSL
- * fragment shaders"). Two effect looks — glitch and vignette — plus the
- * built-in NoiseFilter for grain (Pixi ships WGSL for that one, which is
- * why grain does not need a custom program).
+ * fragment shaders"): three effect looks - glitch, vignette and (P2-M5)
+ * the color grade - plus the built-in NoiseFilter for grain (Pixi ships
+ * WGSL for that one, which is why grain does not need a custom program).
  *
  * Boilerplate matches Pixi v8's filter contract: `vTextureCoord` over the
  * filter input, `uTexture` sampling it premultiplied, `finalColor` written
@@ -60,6 +60,40 @@ void main() {
   float f = smoothstep(uInner, 1.0, d);
   color.rgb *= 1.0 - uStrength * f;
   color.rgb *= color.a;
+  finalColor = color;
+}
+`;
+
+/**
+ * P2-M5 color grade (addendum Stage 05 "Look"): saturate, contrast, warmth
+ * and a final desaturate mix - the four config.looks knobs. One steady pass
+ * the shared stage applies to the composed frame, so preview and export
+ * read the same uniforms from the same pure function (Stage 15). Follows
+ * the vignette's premultiply handling: un-premultiply, grade, re-premultiply.
+ */
+export const gradeFragment = /* glsl */ `
+in vec2 vTextureCoord;
+out vec4 finalColor;
+
+uniform sampler2D uTexture;
+uniform float uSat;
+uniform float uContrast;
+uniform float uWarmth;
+uniform float uDesat;
+
+void main() {
+  vec4 color = texture(uTexture, vTextureCoord);
+  if (color.a > 0.0) color.rgb /= color.a;
+
+  vec3 c = color.rgb;
+  float l = dot(c, vec3(0.2126, 0.7152, 0.0722)); // Rec. 709 luma
+  c = mix(vec3(l), c, uSat);                      // saturate
+  c = (c - 0.5) * uContrast + 0.5;                // contrast at mid grey
+  c += vec3(uWarmth, uWarmth * 0.35, -uWarmth);   // warmth (warm shift)
+  float l2 = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  c = mix(c, vec3(l2), uDesat);                   // desaturate toward grey
+
+  color.rgb = clamp(c, 0.0, 1.0) * color.a;
   finalColor = color;
 }
 `;

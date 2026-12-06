@@ -5,7 +5,7 @@
  * instead of failing silently mid-frame.
  */
 import { cameraNone, cameraPullOut, cameraPushIn, type CameraPreset } from "./camera";
-import { transitionCut, transitionFade, type TransitionPreset } from "./transitions";
+import { transitionCut, transitionFade, transitionWhip, type TransitionPreset } from "./transitions";
 import { speedFast, speedNormal, speedSlow, type SpeedPreset } from "./speed";
 import {
   glitchEffect,
@@ -17,6 +17,14 @@ import {
   type ShakeValues,
   type VignetteValues,
 } from "./effects";
+import {
+  cleanLook,
+  filmicLook,
+  naturalLook,
+  punchyLook,
+  warmLook,
+  type LookFn,
+} from "./looks";
 import { textFadeUp, textPop, textSlide, textTypewriter, type TextPreset } from "./text";
 
 const camera: Record<string, CameraPreset> = {
@@ -28,6 +36,7 @@ const camera: Record<string, CameraPreset> = {
 const transition: Record<string, TransitionPreset> = {
   cut: transitionCut,
   fade: transitionFade,
+  whip: transitionWhip, // P2-M4: ships as a cross-slot transition preset
 };
 
 const speed: Record<string, SpeedPreset> = {
@@ -57,6 +66,15 @@ const textAnimation: Record<string, TextPreset> = {
   typewriter: textTypewriter,
 };
 
+/** P2-M5: the color-grade looks the recipes and styles reference by id. */
+const look: Record<string, LookFn> = {
+  punchy: punchyLook,
+  warm: warmLook,
+  clean: cleanLook,
+  natural: naturalLook,
+  filmic: filmicLook,
+};
+
 export function resolveCamera(id: string): CameraPreset | null {
   return camera[id] ?? null;
 }
@@ -75,4 +93,9 @@ export function resolveEffect(id: string): EffectFn | null {
 
 export function resolveTextAnimation(id: string): TextPreset | null {
   return textAnimation[id] ?? null;
+}
+
+/** P2-M5: a look id every UI list and the stage must draw from registered. */
+export function resolveLook(id: string): LookFn | null {
+  return look[id] ?? null;
 }

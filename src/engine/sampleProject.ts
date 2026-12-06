@@ -31,7 +31,7 @@ export interface SampleProjectOptions {
   length?: { targetLength: number | "auto"; fitMode: Project["fitMode"] };
 }
 
-const PROJECT_VERSION = 1;
+const PROJECT_VERSION = 2; // v2: Phase 2 fields arrive (P2-M2, Stage 08)
 
 function makeSlot(
   index: number,
@@ -56,6 +56,8 @@ function makeSlot(
     transitionOut: { id: "fade" }, // the last slot clears this below
     sfx: null,
     fill: "none",
+    sectionRole: null, // P2-M2: planner-owned roles (filled in P2-M4)
+    beatRole: null,
   };
 }
 
@@ -134,5 +136,14 @@ export function buildSampleProject(
     skippedMediaIds: [],
     mix: { ...config.sound.defaults },
     text: [],
+    // Phase 2 fields (P2-M2): defaults the planners fill in later.
+    recipeId: "auto",
+    resolved: null,
+    flavorId: "",
+    energy: config.recipes.defaultEnergy,
+    sections: [],
+    hits: [],
+    sfx: [],
+    details: {},
   };
 }

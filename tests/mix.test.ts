@@ -6,17 +6,12 @@
  * a Project, so the done-when is provable without a browser.
  */
 import { describe, expect, it } from "vitest";
-import {
-  balanceGains,
-  duckSpansFor,
-  scheduleDuck,
-  sfxEvents,
-  speechSpans,
-} from "@/audio/mix";
+import { balanceGains, duckSpansFor, scheduleDuck, speechSpans } from "@/audio/mix";
 import { SFX_FILES, isSfxFile } from "@/audio/synth";
 import { config } from "@/config";
+import { compileSfx, sfxVariant } from "@/engine/sfx";
 import { getStyle, listStyles } from "@/engine/styles";
-import type { MediaAnalysis, MixSettings, Project, Slot } from "@/engine/types";
+import type { Hit, MediaAnalysis, MixSettings, Project, Slot } from "@/engine/types";
 
 function makeMix(over: Partial<MixSettings> = {}): MixSettings {
   return { ducking: false, balance: 0, muteOriginal: false, ...over };
@@ -37,13 +32,15 @@ function makeSlot(over: Partial<Slot> = {}): Slot {
     transitionOut: null,
     sfx: null,
     fill: "none",
+    sectionRole: null,
+    beatRole: null,
     ...over,
   };
 }
 
 function makeProject(over: Partial<Project> = {}): Project {
   return {
-    version: 1,
+    version: 2,
     id: "p1",
     name: "Mix test",
     createdAt: 0,
@@ -59,6 +56,14 @@ function makeProject(over: Partial<Project> = {}): Project {
     skippedMediaIds: [],
     mix: makeMix(),
     text: [],
+    recipeId: "auto",
+    resolved: null,
+    flavorId: "",
+    energy: 50,
+    sections: [],
+    hits: [],
+    sfx: [],
+    details: {},
     ...over,
   };
 }
@@ -278,17 +283,72 @@ describe("scheduleDuck: the one automation writer both paths call", () => {
   });
 });
 
-describe("sfxEvents and the style maps (FR-23, Stage 07)", () => {
-  it("places each slot's effect at its transition time, sorted", () => {
+describe("compileSfx and the style maps (FR-23 + P5, M15)", () => {
+  it("compiles transitions and hit accents into one sorted timeline", () => {
     const slots = [
       makeSlot({ id: "slot-0", start: 0, duration: 3, sfx: "whoosh.wav" }),
       makeSlot({ id: "slot-1", start: 3, duration: 2, sfx: null }),
       makeSlot({ id: "slot-2", start: 5, duration: 4, sfx: "hit.wav" }),
     ];
-    expect(sfxEvents({ slots })).toEqual([
-      { time: 3, file: "whoosh.wav" },
-      { time: 9, file: "hit.wav" },
+    const hits: Hit[] = [
+      {
+        // no explicit sound: falls back to the type default (M15)
+        id: "h1",
+        type: "flash",
+        time: 1,
+        duration: 0.4,
+        intensity: 0.8,
+      },
+      { id: "h2", type: "freeze", time: 7, duration: 0.5, intensity: 1 },
+      {
+        id: "h3",
+        type: "shake",
+        time: 4,
+        duration: 0.3,
+        intensity: 0, // intensity 0 = deliberately silent
+        sfxId: "click.wav",
+      },
+    ];
+    expect(compileSfx({ slots, hits })).toEqual([
+      { id: "hit:h1", sfxId: config.hits.sfx.flash, time: 1, gain: 0.8 },
+      { id: "trans:slot-0", sfxId: "whoosh.wav", time: 3, gain: 1 },
+      { id: "hit:h2", sfxId: config.hits.sfx.freeze, time: 7, gain: 1 },
+      { id: "trans:slot-2", sfxId: "hit.wav", time: 9, gain: 1 },
     ]);
+  });
+
+  it("every hit type maps to a shipped sound (default hit-to-sound map)", () => {
+    for (const file of Object.values(config.hits.sfx)) {
+      expect(SFX_FILES).toContain(file);
+    }
+    // An explicit per-hit sound wins over the type's default.
+    const hit: Hit = {
+      id: "h1",
+      type: "flash",
+      time: 0,
+      duration: 0.3,
+      intensity: 1,
+      sfxId: "sting.wav",
+    };
+    expect(compileSfx({ slots: [], hits: [hit] })[0]?.sfxId).toBe("sting.wav");
+  });
+
+  it("sfxVariant is stable per event but stays inside the configured range", () => {
+    const base = { id: "hit:h1", sfxId: "hit.wav", time: 2, gain: 1 };
+    expect(sfxVariant(base)).toBe(sfxVariant({ ...base }));
+    expect(sfxVariant(base)).toBeGreaterThanOrEqual(0);
+    expect(sfxVariant(base)).toBeLessThan(config.sound.sfxVariants);
+    // Other events and shifted times (what a shuffle does) still land in range.
+    for (const other of [
+      { ...base, id: "hit:h2" },
+      { ...base, id: "trans:slot-3" },
+    ]) {
+      for (let i = 0; i < 40; i += 1) {
+        const v = sfxVariant({ ...other, time: other.time + i * 0.1 });
+        expect(v).toBeGreaterThanOrEqual(0);
+        expect(v).toBeLessThan(config.sound.sfxVariants);
+      }
+    }
   });
 
   it("every style points at a synthesised file (builder ↔ synth contract)", () => {

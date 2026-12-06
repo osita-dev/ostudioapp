@@ -334,6 +334,7 @@ export const config = {
     pushInZoom: 1.12, // photo push-in end scale (Stage 07: photos get a slow push)
     pullOutZoom: 1.12, // photo pull-out start scale (Stage 07: push or pull)
     fadeSec: 0.5, // default crossfade length
+    whipSec: 0.18, // whip cross-slot length (P2-M4, Stage 07 whip transitions)
     slowRate: 0.8, // slower speed (stretch / cinematic breathing)
     fastRate: 1.6, // fast montage slices
   },
@@ -381,6 +382,13 @@ export const config = {
     balanceWithMusic: 0.5,
     defaults: { ducking: false, balance: 0, muteOriginal: false },
     sfxGain: 0.8,
+    /**
+     * P2-M3: how many seeded variants each synthesised sound ships — every
+     * event picks one deterministically from its id+time, so repeats differ
+     * ("never the same twice", Stage 03) but preview and export always
+     * render the same bytes for the same project.
+     */
+    sfxVariants: 4,
     peaksPerSec: 25,
     waveformRowHeightPx: 24,
   },
@@ -439,6 +447,126 @@ export const config = {
     glitch: { rgbShift: 0.006, sliceShift: 0.05, peaksPerSec: 3, baseLevel: 0.3 },
     grain: { amount: 0.14, seedStep: 17 },
     vignette: { strength: 0.55, innerRadius: 0.45 },
+  },
+
+  /**
+   * Hits (P2-M2, addendum M14): one-shot envelopes the renderer walks every
+   * frame. Each window = fast linear attack + power decay that lands exactly
+   * on 0 at `duration`. `peak` is the strongest value an envelope reaches at
+   * full intensity (0..1 for flash/glitch, extra scale for the zoom hits);
+   * shake mirrors config.effects.shake's vocabulary (fractions of the canvas,
+   * oscillations per second). All DEFAULT, tuned in Stage 16.
+   */
+  hits: {
+    flash: { attackSec: 0.03, decay: 1.6 },
+    snapZoom: { attackSec: 0.04, decay: 2.2, peak: 0.1 },
+    zoomPunch: { attackSec: 0.06, decay: 1.4, peak: 0.18 },
+    shake: { attackSec: 0.03, decay: 1.8, amplitudeRatio: 0.03, frequency: 14 },
+    glitch: { attackSec: 0.02, decay: 1.2, peak: 1 },
+    freeze: {},
+    /**
+     * Default sound per hit type (P2-M3, addendum M15 hit-to-sound
+     * mapping) — every hit carries one even before the hit planner lands;
+     * the planner may override per hit via `Hit.sfxId` (P2-M4).
+     */
+    sfx: {
+      flash: "shutter.wav",
+      "snap-zoom": "pop.wav",
+      "zoom-punch": "hit.wav",
+      shake: "click.wav",
+      glitch: "click.wav",
+      freeze: "swell.wav",
+    },
+  },
+
+  /**
+   * Recipe defaults (P2-M2 scaffolding, grown in P2-M5): the Energy value
+   * a fresh project carries until the length sheet's slider lands (P3: 50).
+   * `picker` holds the Auto type's hint thresholds (addendum ER-2, DEFAULT):
+   *
+   * - photoShare: this share of the items being photos -> Slideshow.
+   * - oneClipSec: exactly one video at least this long -> Event Highlight.
+   * - fastBpm/shortClipSec/shortShare: music at or above fastBpm with this
+   *   many short clips -> Hype.
+   * - calmBpm: music at or below this -> Cinematic (of ER-2's "Cinematic or
+   *   Showcase" pair — Showcase stays a chip pick, DEFAULT).
+   * - otherwise -> Party (the microcopy example's default, DEFAULT).
+   */
+  recipes: {
+    defaultEnergy: 50,
+    picker: {
+      photoShare: 0.8,
+      oneClipSec: 30,
+      fastBpm: 120,
+      calmBpm: 90,
+      shortClipSec: 3,
+      shortShare: 0.5,
+    },
+  },
+
+  /**
+   * Color-grade looks (P2-M5, addendum Stage 05 "Look"): one steady grade
+   * per id, applied by a single GLSL pass in the shared preview/export stage
+   * (one render function, Stage 10). Per id: `saturate` multiplies chroma
+   * around the luma axis, `contrast` pivots at 0.5, `warmth` biases red over
+   * blue (positive = warm), `desaturate` mixes toward grey (0..1). Recipes
+   * pick a look; the styles' own look lists are the fallback for projects
+   * built without a recipe. All DEFAULT, tuned in Stage 16.
+   */
+  looks: {
+    punchy: { saturate: 1.35, contrast: 1.16, warmth: 0.03, desaturate: 0 }, // Hype
+    warm: { saturate: 1.1, contrast: 1.06, warmth: 0.15, desaturate: 0 }, // Party, Slideshow
+    clean: { saturate: 1.05, contrast: 1.05, warmth: 0.02, desaturate: 0 }, // Promo, Showcase
+    natural: { saturate: 1.06, contrast: 1.03, warmth: 0.08, desaturate: 0 }, // Event Highlight
+    filmic: { saturate: 0.94, contrast: 1.12, warmth: 0.1, desaturate: 0.16 }, // Cinematic, Fashion
+  },
+
+  /**
+   * The planners (P2-M4, addendum Stage 07: arc planner, cut patterns, hook/
+   * drop/contrast rules). All DEFAULT, tuned in Stage 16.
+   *
+   * - arc: `floorSec` is P6's per-section minimum seconds (shares are clamped
+   *   to it, then re-normalized to the total); `repeatMinSec` + `repeatExtra`
+   *   are the long-video repeat rule (Hype repeats Build+Peak for 45 s or
+   *   more; the pair runs twice total = one extra pass — P6 CONFIRMED); the
+   *   `energy*` pairs map Energy 0..100 linearly onto cut length (Calm
+   *   longer, Hype shorter) and hit density.
+   * - cuts: `accelerating` is the 4-then-2-then-1-beats sequence; burst is
+   *   the one deliberate off-grid exception (3–8 frames per cut), gated —
+   *   when disabled the builder never cuts below config.holds.video.min.
+   * - hits: hook window, contrast (minimum share of cuts WITHOUT a hit),
+   *   per-type window lengths, and the drop composition (Stage 07: flash +
+   *   zoom punch + one impact sound).
+   */
+  planner: {
+    arc: {
+      floorSec: 2,
+      repeatMinSec: 45,
+      repeatExtra: 1,
+      energyBeatsAt0: 1.25,
+      energyBeatsAt100: 0.75,
+      energyDensityAt0: 0.7,
+      energyDensityAt100: 1.3,
+    },
+    cuts: {
+      burst: { enabled: true, framesMin: 3, framesMax: 8 },
+      acceleratingBeats: [4, 2, 1],
+    },
+    hits: {
+      hookFirstHitSec: 2,
+      minNoHitShare: 0.2,
+      energyIntensityAt0: 0.6,
+      energyIntensityAt100: 1,
+      durationSec: {
+        flash: 0.12,
+        "snap-zoom": 0.3,
+        "zoom-punch": 0.4,
+        shake: 0.28,
+        glitch: 0.2,
+        freeze: 0.6,
+      },
+      drop: { types: ["flash", "zoom-punch"], sfxId: "impact.wav" },
+    },
   },
 
   /**

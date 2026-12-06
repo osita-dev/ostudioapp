@@ -44,7 +44,7 @@ const slots = (page: Page) => page.locator('[data-testid^="timeline-slot-"]');
 test("the timeline shows every clip, a playhead, a ruler and the red +", async ({ page }) => {
   await openEditor(page);
   await expect(page.getByTestId("timeline")).toBeVisible();
-  await expect(slots(page)).toHaveCount(4); // keepOrder build: capture order, 3 s each
+  await expect(slots(page)).toHaveCount(4); // capture order; Auto's Slideshow sections the photos
   await expect(page.getByTestId("playhead")).toBeVisible();
   await expect(page.getByTestId("timeline-add")).toBeVisible();
 
@@ -55,7 +55,7 @@ test("the timeline shows every clip, a playhead, a ruler and the red +", async (
   );
   await expect(page.getByTestId("timeline-slot-3")).toHaveAttribute(
     "aria-label",
-    /photo-04\.png, 3\.0 seconds/,
+    /photo-04\.png, 2\.4 seconds/,
   );
 
   // The ruler under the strip labels its seconds (reference 023140).

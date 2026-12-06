@@ -2,6 +2,223 @@
 
 All notable changes to O Studio, newest first. Format follows Keep a Changelog loosely.
 
+## [0.18.0] — 2026-12-06 — P2-M6 Remaining v1 recipes: sound mappings, exact shares, M18 checks
+
+### Added
+
+- **Per-recipe transition sound mapping** (`engine/types.ts`, `engine/build.ts`): a
+  recipe now carries `sound.sfx` (recipe-wide transition → sound override, per key, with
+  the style's map as fallback) and `sound.sectionSfx` (one sound pinned to every
+  transition inside a section role — the alternation rule makes a per-transition map
+  unable to say "each"). Resolution order in the builder: section sound → recipe map →
+  style map (the Phase 1 rule, unchanged when a recipe is silent).
+- **Brief sound lines wired** (Stage 05): Hype's burst hook carries the same shutter on
+  every burst cut (ER-10 CONFIRMED) and its build carries a riser; Promo cuts click and
+  dissolves whoosh; Party cuts pop and fade/whip whoosh (light pops and whooshes);
+  Fashion cuts take the camera shutter; Showcase takes light whooshes instead of the
+  style's impact; Slideshow stays gentle (whoosh on cuts, swell on dissolves). Cinematic
+  keeps the style map verbatim ("risers and soft impacts"), Event Highlight keeps the
+  style map (its brief line is ducking/crowd, stored as `crowdLevel` — ambience LATER).
+- **Party flavors completed** (`engine/recipes.ts`): Classic stays on the energetic
+  dance grid, Sweet moves to the cinematic base style, so the flavor choice reads in
+  the build (ER-3 "two or three flavors").
+- **M18 section and density checks** (`tests/recipes.test.ts`, 11 tests): every recipe
+  asserted against its own Stage 05 line — exact share midpoints, the brief's hit
+  density range per recipe, cut patterns and beat ranges (Showcase's 3–6 s holds at
+  90 BPM, Hype's 4-2-1 build and beat-cut peak), forbidden hits (no glitch/shake in
+  Promo and Party, no flash in Showcase), labels, look ids, keepOrder/music/crowd/Energy
+  flags, the nine-sound vocabulary over every sound map, and the built timeline actually
+  sounding like the recipe (Fashion cut slots = shutter, Hype hook slots = shutter and
+  build slots = riser, Party cut slots = pop).
+
+### Changed
+
+- **Share midpoints now equal the brief's exact percentages** (`engine/recipes.ts`):
+  Hype 5/25/50/10/10, Party Celebration 55% + Finale 15%, Fashion 10/70/20, Showcase
+  15/60/15/10 (Promo, Event Highlight and Cinematic already matched). Midpoints still
+  tile to 1.0; ranges stay as documented tuning slack — the planner takes midpoints.
+
+Verification: lint 0 · tsc 0 · unit 312/312 (26 files) · build 0 · e2e 39/39 (no e2e
+changes needed this milestone).
+
+## [0.17.0] — 2026-12-06 — P2-M5 Recipe catalog, look/grade renderer, Video Type chips
+
+### Added
+
+- **Recipe catalog** (`engine/recipes.ts`): all eight Stage 05 recipes as pure data,
+  in brief order — Hype, Promo, Event Highlight, Party, Fashion, Showcase, Cinematic,
+  Slideshow. Each carries sections (share ranges whose midpoints sum to 1.0, cut
+  pattern, beats per section, hit density), weighted hit rules with `sfxId`s drawn
+  only from the nine synth sounds, a `look`, text/sound flags, two flavors (the first's
+  `baseStyleId` picks the style when none is explicit), a fallback BPM and ordering
+  defaults. `listRecipes` / `getRecipe` are the read APIs.
+- **Auto picker (ER-2)** (`engine/recipes.ts`): `recipeHints` + `autoPick`, first-match —
+  photos ≥0.8 → Slideshow ("mostly photos"), one clip ≥30 s → Event Highlight ("one long
+  clip"), BPM ≥120 with shortShare ≥0.5 → Hype ("fast music"), BPM ≤90 → Cinematic
+  ("calm music"), else Party ("default"); empty media resolves nothing (Flow J).
+  Thresholds sit in `config.recipes.picker`. `recipeSetup(inputs)` in `engine/build.ts`
+  is the single resolver shared by `buildProject` and the store's grid step, so the
+  builder and `parts.grid` always agree on `fallbackBpm` and flavor style; `inputs.recipe`
+  (an explicit recipe) wins with reason `"explicit"`, unknown ids resolve to none.
+- **Look / grade renderer** (`config.looks`, `presets/looks.ts`): Punchy, Warm, Clean,
+  Natural and Filmic grades (saturate, contrast, warmth, desaturate) as pure functions;
+  `projectLook` resolves the project's look (recipe first, style's registered list as
+  fallback), `resolveLook` lands in the preset registry, and a `gradeFragment` GLSL pass
+  (`render/effectShaders.ts`) is wired into the shared stage (`render/stage.ts`) as one
+  more stage filter — preview and export stay the identical path. Both styles now ship
+  look lists (Energetic → Punchy, Cinematic → Filmic), closing the style-look audit gap.
+- **Video Type chips** (ER-1, `ui/components/LengthSheet.tsx`): a length-sheet row with
+  Auto first (selected by default) and one chip per recipe (≤2-word labels,
+  `data-testid="video-type-*"`, `aria-checked`), plus a one-line description of what the
+  choice will do. Store state `videoType` + `setVideoType` (`store/appStore.ts`) feed
+  `inputs.recipeId` in both build paths; `videoType` resets to Auto per batch and
+  survives the build-cancel loop, so `confirmLength(choice)`'s signature never changed.
+- Recipe shaping of builds (`engine/build.ts`, `store/appStore.ts`): flavor
+  `baseStyleId` picks the style when none is explicit, `keepOrderDefault` feeds FR-18,
+  `fallbackBpm` feeds the beat grid; drafts restore through the resolved recipe
+  (P4: Auto re-resolves only on a full rebuild, explicit picks replay as chosen).
+- Tests: `tests/recipes.test.ts` (25 — catalog sanity, a full build per recipe,
+  Hype-vs-Party differentiation on identical inputs, every `autoPick` rule,
+  `recipeSetup` wiring, look purity/bounds/fallbacks) and a Video Type chips e2e
+  (chips render, Auto first, picking one and Building lands its recipe) in
+  `tests/e2e/length.spec.ts`. Suite now 301 unit / 39 e2e.
+
+### Changed
+
+- `tests/e2e/editor.spec.ts`, `tests/e2e/drafts.spec.ts`: photo-only batches now resolve
+  Auto → Slideshow, so the sectioned/grid-aligned walk lands the last slot at 2.4 s
+  instead of a flat 3 s; expectations and comments updated.
+- `tests/e2e/shuffle.spec.ts` Flow F: photo builds start on Slideshow's Warm flavor
+  (Cinematic style), so the flow now picks Energetic and undoes back to Cinematic.
+- `tests/shuffle.test.ts`: the Cinematic style's `look` assertion now expects the
+  registered `filmic` grade.
+
+## [0.16.0] — 2026-12-06 — P2-M4 Arc planner, cut patterns, hit placement
+
+### Added
+
+- **Arc planner** (`engine/arc.ts`): `planArc` turns recipe section shares +
+  target length + Energy into a tiled plan of `PlannedSection`s — P6 minimum
+  floors (`config.planner.arc.floorSec` = 2 s DEFAULT) with proportional
+  re-normalization (proportional-shrink fallback when the floors do not fit the
+  length, so sections never go zero-width), `repeatOnLong` Build+Peak pass
+  (video ≥ `repeatMinSec` = 45 s → each runs twice total), drop alignment
+  (Peak starts exactly on the drop; pinned boundaries skip grid snapping),
+  beat-grid snapping of interior boundaries, and a no-RNG rule: same inputs →
+  identical plan. `expandRules`, `floorsAndRenorm(Pinched)`, `sectionAt`,
+  `storedSections` (role/start/end only) are exported for tests and the
+  timeline markers.
+- **Cut patterns** (`engine/cutPatterns.ts`): `cutPace` maps a section +
+  progress to `steady`, `accelerating` (4→2→1 beat walk, seeded cycle),
+  `burst`, `hold-then-hit` (alternating long/short), or `drop-cut` (steady +
+  `forceAt` when the drop falls inside the section) — all Energy-scaled via
+  `beatsPerCut × beatScale` (`config.planner.cuts.acceleratingBeats`, P6
+  floors). Burst is the one deliberate off-grid exception: `videoFloorSec()`
+  returns `framesMin/fps` (3 frames = 0.1 s DEFAULT) instead of
+  `config.holds.video.min`, gated by `config.planner.cuts.burst.enabled`
+  (the trim UI, fitting and length sheet stay on the normal floor).
+- **Hit planner** (`engine/hits.ts`): `planHits` picks cut-time candidates per
+  section from `hitDensity × (1 − minNoHitShare)` (contrast ceil 0.2 DEFAULT,
+  seeded sample, forced hits excluded from the budget), forces the hook rule
+  (first cut ≤ `hookFirstHitSec` = 2 s), forces the drop composite
+  (`config.planner.hits.drop` = flash + zoom-punch on the drop, second visual
+  explicitly silent `sfxId: ""`, one `impact.wav` for the pair), applies the
+  no-repeat pass (a type may never touch its neighbour), picks seeded
+  `sfxIds`, and emits `hit-N` ids with `intensity`/`duration` from config.
+- **Whip transition** (`presets/transitions.ts` `transitionWhip`, registered
+  `"whip"`): short cross-slot snap (`config.presets.whipSec` = 0.18 s) —
+  outgoing shot holds, incoming smoothsteps in over the middle 60%; added to
+  the Energetic style's `allowed.transitions` with `sfx.whip = "whoosh.wav"`
+  (Cinematic untouched; whoosh already ships).
+- Builder wiring (`engine/build.ts`): `BuildInputs` gains optional
+  `recipe?/energy?/flavorId?/recipeReason?` (Option A — **without a recipe the
+  builder behaves exactly as Phase 1**; app-side recipe flow lands in P2-M5);
+  sections are hard containers (`avail = min(remaining, gap)`), boundary stubs
+  finish a section whose remaining gap is below the comfort floor, burst slots
+  are frame-locked seeded 3–8 frame draws, fill/tail absorb are section-capped
+  (zero growth in bursts), per-slot `sectionRole`/`beatRole` (drop > hit >
+  downbeat > fill accents), plan fields `sections/hits/resolved/flavorId/energy`
+  on the project, and `makeGrid` takes a `fallbackBpm` for recipe builds with
+  no music.
+- Tests: `tests/plan.test.ts` (27 tests: arc determinism/floors/repeat/drop/
+  snapping/energy, 5 cut patterns + gated burst floor, builder integration
+  incl. build → drop → release on a known-drop track, hook/peak/no-repeat/
+  contrast/density×energy/sound, no-recipe Phase-1 behavior), whip assertions
+  in `tests/presets.test.ts`, `whipSec` in `tests/config.test.ts`.
+
+### Changed
+
+- `src/engine/slotEdit.ts`: `holdsFor(media, slotDuration?)` — burst-aware
+  floor for already-short slots only; `trimFor` keeps the plain comfort floor.
+- `src/engine/styles.ts`: Energetic `allowed.transitions` gains `whip`.
+
+## [0.15.0] — 2026-12-06 — P2-M3 Sound layer
+
+### Added
+
+- Unified sfx timeline (P5): `engine/sfx.ts` `compileSfx` — the ONE compiler
+  that merges transition sounds (the existing FR-23 slot rule) and hit
+  accents into a single sorted `project.sfx[]`, written at build
+  (`engine/build.ts`) and re-derived through the same function at preview
+  attach and export start, so post-build slot edits can never desync a sound
+  from its cut and both paths always render identical events.
+- Hit-to-sound mapping (M15 defaults): `config.hits.sfx` maps every hit type
+  to a synthesised sound (flash→shutter, snap-zoom→pop, zoom-punch→hit,
+  shake→click, glitch→click, freeze→swell — DEFAULT), with per-hit
+  `Hit.sfxId` override (P2-M4's planner); an intensity-0 hit stays silent.
+- Five new synthesised sounds in `src/audio/synth.ts` (M15): `shutter`,
+  `click`, `pop`, `swell`, `sting` — modern, bright, short, pure DSP like
+  the Phase 1 set (no files, no network).
+- Seeded variants (Stage 03 "sound variants"): `synthSfx(file, rate, variant)`
+  shifts the noise seed and a small per-variant pitch wobble;
+  `sfxVariant(event)` hashes each event's id+time (config `sound.sfxVariants`
+  = 4) so repeats differ, a shuffle rolls new variants, and preview/export
+  always pick the same bytes for the same project.
+- `public/sfx/manifest.json` scaffold (`{version: 1, sounds: []}`) plus guard
+  tests (`tests/sfxManifest.test.ts`): complete entries (id, file, type,
+  duration, license, sourceUrl, author, date) and files↔manifest both
+  directions — no file ships without an entry.
+- P8 fetch exception encoded in `tests/no-network.test.ts`: the only allowed
+  `fetch` is same-origin root-relative `/sfx/…`; every other fetch (and any
+  external URL on the same line) still fails.
+
+### Changed
+
+- Preview and export both consume the compiled timeline: `previewGraph.startSfx`
+  takes engine `SfxEvent`s with per-event gain (`sfxGain × event.gain`) and
+  variant-keyed buffer caches; `offlineMix` schedules through `compileSfx` +
+  `sfxVariant`. `audio/mix.ts` `sfxEvents`/its local `SfxEvent` were removed
+  (moved into `engine/sfx.ts`); balance and ducking are untouched.
+
+## [0.14.0] — 2026-12-06 — P2-M2 Data model & hit system (Phase 2 start)
+
+### Added
+
+- Phase 2 data model (addendum Stage 08): `Project` gains `recipeId` ('auto'
+  until the picker lands), `resolved` (what Auto picked at the last build, P4),
+  `flavorId`, `energy` (50 — P3 default, `config.recipes.defaultEnergy`),
+  `sections[]`, `hits[]`, `sfx[]` (the unified track, P5) and `details`;
+  `Slot` gains `sectionRole`/`beatRole` (nullable — the arc/hit planners fill
+  them in P2-M4). Mirrored exactly by the Zod schema in `storage/drafts.ts`.
+- Hit system (addendum M14): `src/presets/hits.ts` — flash, snap-zoom,
+  zoom-punch, shake, glitch and freeze as pure functions of time with shared
+  attack/decay envelopes (`hitEnvelope`, bounded 0..1, exactly 0 outside the
+  window); parameters in `config.hits` (DEFAULT). `whip` resolved to a
+  transition preset instead (audit call) — arrives with P2-M4.
+- Render integration: `stage.renderFrame` composes every active hit each frame
+  (scales multiply, offsets add, flash sprite covers the frame, hit glitch
+  rides the existing shader filter) — one function for preview and export, no
+  export-only path. Freeze overrides source time inside `sourceTimeAt`
+  (preview seeks and export's texture walk pass `project.hits`), so both
+  paths hold identical pixels.
+- Migration ladder step v1 → v2: old drafts get the new fields at their
+  defaults and open unchanged (unit-proven both directions).
+
+### Changed
+
+- `PROJECT_VERSION`/`DRAFT_VERSION` 1 → 2 (`engine/build.ts`,
+  `engine/sampleProject.ts`, `storage/drafts.ts`).
+
 ## [0.13.0] — 2026-12-05 — M12 Text, effects, canvas & polish
 
 ### Added

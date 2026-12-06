@@ -3,7 +3,9 @@
  * get the short options at the top with greyed notes and the FR-7 suggestions
  * (first pre-selected); 10 mixed files get plain FR-4 options with 30s/60s
  * enabled and 1:30/2:00 greyed. Flow A: the sheet appears after Add, and
- * Build continues the batch into the editor (FR-10).
+ * Build continues the batch into the editor (FR-10). P2-M5 (ER-1): the
+ * Video Type row — Auto first and selected, one chip per v1 recipe with a
+ * one-line description of the pick.
  */
 import { expect, test, type Page } from "@playwright/test";
 import { confirmLength, fixtureFiles } from "./fixtures";
@@ -121,6 +123,56 @@ test("10 mixed files: plain FR-4 list with 30s/60s enabled and 1:30/2:00 greyed"
   // 5 videos analyse behind the sheet, so the toast waits for both (FR-10).
   await expect(page.getByText("10 items imported", { exact: true })).toBeVisible({
     timeout: 90_000,
+  });
+  await expect(page.getByRole("button", { name: "Play" })).toBeVisible({ timeout: 30_000 });
+});
+
+test("P2-M5 Video Type row: Auto first and selected, recipe chips pickable", async ({
+  page,
+}) => {
+  const photos = fixtureFiles()
+    .all.filter((file) => file.endsWith(".png"))
+    .slice(0, 2);
+
+  await page.goto("/");
+  await page.locator('input[type="file"]').setInputFiles(photos);
+  await expect(page.getByText("2 selected")).toBeVisible();
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+
+  const sheet = page.getByTestId("length-sheet");
+  await expect(sheet).toBeVisible({ timeout: 60_000 });
+
+  // ER-1: Auto first, then the v1 recipes in the brief's order as chips.
+  const chips = page.locator('[data-testid^="video-type-"]:not([data-testid="video-type-row"]):not([data-testid="video-type-description"])');
+  expect(await chips.evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-testid")))).toEqual([
+    "video-type-auto",
+    "video-type-hype",
+    "video-type-promo",
+    "video-type-event-highlight",
+    "video-type-party",
+    "video-type-fashion",
+    "video-type-showcase",
+    "video-type-cinematic",
+    "video-type-slideshow",
+  ]);
+  await expect(page.getByTestId("video-type-auto")).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByTestId("video-type-hype")).toHaveAttribute("aria-checked", "false");
+  await expect(page.getByTestId("video-type-description")).toHaveText(
+    "Auto picks a type from your footage and music.",
+  );
+
+  // Picking a chip shows its one-line description and flips the selection.
+  await page.getByTestId("video-type-hype").click();
+  await expect(page.getByTestId("video-type-hype")).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByTestId("video-type-auto")).toHaveAttribute("aria-checked", "false");
+  await expect(page.getByTestId("video-type-description")).toHaveText(
+    "Beat-synced mad edit that hits hard",
+  );
+
+  // The pick rides through Build into the editor (Flow A).
+  await confirmLength(page);
+  await expect(page.getByText("2 items imported", { exact: true })).toBeVisible({
+    timeout: 60_000,
   });
   await expect(page.getByRole("button", { name: "Play" })).toBeVisible({ timeout: 30_000 });
 });

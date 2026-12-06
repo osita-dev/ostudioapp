@@ -41,6 +41,8 @@ function makeSlot(over: Partial<Slot> = {}): Slot {
     transitionOut: null,
     sfx: null,
     fill: "none",
+    sectionRole: null,
+    beatRole: null,
     ...over,
   };
 }

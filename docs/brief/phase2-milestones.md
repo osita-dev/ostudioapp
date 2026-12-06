@@ -1,0 +1,261 @@
+# Phase 2 — Edit Recipes (milestone plan)
+
+Companion to `docs/brief/` (Phase 1 plan) and `Addendum/O Studio Edit Recipes Brief
+(Addendum for OpenCode).md`. Phase 1 (M0–M12) is finished and frozen: nothing in this
+plan rebuilds it, and every milestone keeps the Phase 1 suite green (229 unit / 38 e2e
+baseline — grow, never shrink) with existing drafts opening through the migration ladder.
+
+**Numbering:** Phase 2 milestones are `P2-M1…` — no clash with the finished `M0…M12`.
+
+**Gates:** one milestone at a time; each ends with a report at its *Done when* line and
+waits for the owner's go-ahead. P2-M1 (audit) starts only when the owner says so.
+
+## Standing rules (from AGENTS.md)
+
+- Rule-based, seeded, deterministic; engine/ pure; presets are pure functions of time;
+  all tunable numbers in `src/config.ts`; check library docs before use; no placeholders;
+  no scope beyond the brief.
+- Sound files: `public/sfx/` + `manifest.json` (id, file, type, duration, license, source
+  URL, author, date). Never a file without a manifest entry; default sounds are synthesized
+  (`src/audio/synth.ts`), real samples override by id. Same-origin `/sfx/**` is the only
+  allowed fetch.
+- Tags: CONFIRMED / DEFAULT / LATER.
+
+## Agreed at STEP 1 (owner-approved)
+
+- **P1** Sections: `role` stays the 6-value planning semantic (`hook build peak breathe
+  body outro`); each recipe section gains a `label` for display and markers.
+- **P2** Recipes live in `engine/` as pure data; `presets/` only gains hit-envelope presets.
+- **P3** Length-sheet Energy defaults to 50 under Auto, snapping to the recipe's default
+  when a specific type is picked.
+- **P4** Auto resolves at build time: `recipeId` stays `'auto'` (the user's setting) plus
+  a stored resolved id + reason; shuffle/undo never re-pick silently. Auto re-resolves on
+  every **full rebuild** (build, music resnap, type/length change) — visible in the editor —
+  never mid-session (DEFAULT, from the P2-M1 audit: the first build usually has no music yet).
+- **P5** One `project.sfx[]`: transition sounds (slot-derived) and hit sounds are compiled
+  into a single timeline at build — one mixer path for preview and export.
+- **P6** Section shares get per-section minimum-second floors and re-normalization;
+  Hype's "repeat Build and Peak twice" means the pair runs twice in total after the first
+  pass, shares scaled proportionally (CONFIRMED — owner approved the STEP 1 wording).
+- **P7** "Clips have speech" Auto hint → LATER (a voice-band heuristic does exist in
+  `analysis/speech.ts` and drives ducking, but we keep it out of the Auto picker for v1 —
+  a choice, not a limitation); Auto v1 uses photo ratio, clip count/length stats, BPM and
+  music energy.
+- **P8** The no-network rule keeps exactly one exception: same-origin `public/sfx/**`.
+
+## Traceability to the brief's Stage 11
+
+| Brief | Phase 2 | Note |
+|---|---|---|
+| M13 Audit | **P2-M1** | unchanged |
+| M14 Hit system | **P2-M2** | + Stage 08 data model & migration |
+| M15 Sound layer | **P2-M3** | + manifest rule, synth sound set |
+| M16 Arc planner | **P2-M4** | + hit *placement* lands here |
+| M17 Hype & Party | **P2-M5** | + recipe catalog data, minimal Type chips, look/grade renderer |
+| M18 Remaining recipes | **P2-M6** | unchanged |
+| M19 Velocity edits | **P2-M7** | unchanged |
+| M20 Kinetic text | **P2-M8** | + Details sheet UI |
+| M21 UI | **P2-M9** | Details sheet already done in P2-M8 |
+| M22 Auto, tuning, device | **P2-M10** | device run with owner (Stage 15 pattern) |
+
+---
+
+## P2-M1 — Audit (no product code)
+
+Read the current code against the addendum and report the gaps: what exists (styles→flavors,
+presets, slot pacing, beats/drop detection, sfx synthesis, text, shuffle, migration), what
+is missing (recipes, arc/sections, hits, hit placement, sfx timeline, details/end card,
+Energy, Type controls, markers), the file-by-file change proposal, the open ambiguities
+(incl. the P6 wording), and the plan's own risks (`config.holds.video.min = 1 s` floor vs
+3–8-frame burst cuts, tool-row `grid-cols-8`, speed ramps vs flat presets, preview effect cap).
+
+**Done when:** the owner approves the audit and confirms any plan adjustments it suggests.
+*(Done — audit delivered 2026-12-06; corrections folded into the plan below and into
+P2-M4/P2-M5 with the owner's go.)*
+
+## P2-M2 — Data model + Hit system
+
+- Stage 08 schema: `recipeId`, `flavorId`, `energy`, `sections[]`, `hits[]`, `sfx[]`,
+  `details` on Project; `sectionRole`, `beatRole` on Slot — Zod mirror, `version` bump,
+  migration ladder (old drafts → Auto + defaults, one undo of history untouched).
+- Hit registry as pure presets with attack/decay envelopes: flash, snap zoom, zoom punch,
+  shake, glitch, whip, freeze (text-pop comes with P2-M8) — `presets/hits.ts`, params in
+  `config.hits`.
+- Renderer draws hits from the Project through the same preview/export function; freeze
+  holds a source frame as a pure function of time.
+
+**Done when:** every hit renders pixel-identically in preview and export with tests over
+time; old drafts open; the Phase 1 suite stays green.
+*(Done 2026-12-06: lint 0 · tsc 0 · unit 238/238 (229 + 9 hit tests) · build 0 · e2e 38/38;
+a hit-visual e2e follows in P2-M4, when the planner actually places hits.)*
+
+## P2-M3 — Sound layer
+
+- `public/sfx/manifest.json` scaffold + guard tests (entries complete, files↔manifest both
+  directions); the P8 fetch allowlist in `tests/no-network.test.ts`.
+- New synthesized sounds: **shutter, click, pop, swell, sting** plus seeded **variants**
+  of all nine ids for "never the same twice" (modern, bright, short — no retro character);
+  deterministic, unit-tested (duration/peak/byte-identical).
+- One `project.sfx[]` compiled at build from hits + transition sounds (P5), placed through
+  the existing preview graph and offline export mix with the existing loudness/ducking rules.
+
+**Done when:** a hand-placed test project plays and exports with every hit carrying its
+sound, preview and export sounding the same; no file ships without a manifest entry.
+
+*(Done 2026-12-06: lint 0 · tsc 0 · unit 248/248 (238 + 10 new) · build 0 · e2e 38/38;
+`dist/sfx/manifest.json` ships. Unit-proven: compileSfx places sounds for all six hit
+types (type default or per-hit id, intensity 0 = silent) and preview/export share one
+compile + variant + gain path — the in-app listen/export test of a hit-carrying project
+follows in P2-M4, when the planner actually places hits. Manifest guards hold vacuously
+until the first owner-approved sample (no real files yet).)*
+
+## P2-M4 — Arc planner and cut patterns
+
+- `engine/arc.ts`: sections from recipe shares + length + Energy, minimum floors and
+  re-normalization (P6), repeat rules for long videos.
+- `engine/cutPatterns.ts`: steady, accelerating, burst (3–8 frames, flash+shutter ready),
+  hold-then-hit, drop-cut — all snapped to the beat grid, fallback BPM without music.
+  Burst is the one deliberate off-grid exception: a config-gated exception to the
+  `config.holds.video.min` floor (builder clamp, trim UI and length fitting stay aware of it).
+- **Whip ships as a transition preset** (cross-slot, keeps its slot-derived sfx); glitch
+  stays both a slot effect and a hit (audit correction).
+- Hook rule (best window, first hit ≤2s), drop alignment (Peak on the drop, build before,
+  release after; energy-rise fallback), contrast caps, minimum no-hit share, no-repeat rule.
+- Slot builder consumes the plan; hit planner places `hits[]` by density/role, attaches
+  sound accents; section data feeds timeline markers.
+
+**Done when:** same inputs + seed give an identical plan (determinism test); a plan test
+shows build → drop → release on a track with a known drop; hook/peak/no-repeat/contrast
+assertions pass.
+
+*(`tests/plan.test.ts` 27 tests + suite: lint 0 · tsc 0 · unit 276/276 · build 0 ·
+e2e 38/38, 2026-12-06. All done-when lines met. **DEFAULTS flagged for the owner:**
+Option A wiring — `BuildInputs.recipe` is optional and the app still builds
+Phase-1-style without one, so the recipe-driven hit visual e2e **defers to P2-M5**
+(resolveRecipe lands there); `fitting.ts` untouched (burst awareness lives in the
+builder `placeItem` + `slotEdit.holdsFor`, so lowering its footage warning would
+mask it); `minNoHitShare` = 0.2; share midpoints feed the snap, drop-pinned Peak
+boundary skips snapping; infeasible floors (Σfloors > length) shrink proportionally
+instead of zeroing a section; a section-tail stub may fall below the comfort floor
+(and, in bursts, below 3 frames — geometry, not a planned cut); `fitMode: "best"`
+stops after one pass over items, which the burst hook can exhaust in ~2.4 s with 12
+items (tests use `"reuse"` — recipes may want a reuse-flavoured default in P2-M5+);
+`sfxId: ""` is the explicit-silence sentinel; whip is Energetic-only + whoosh.
+No git run by the agent; all work uncommitted.)*
+
+## P2-M5 — Recipe catalog, Hype and Party first
+
+- All eight recipes as pure data in `engine/recipes.ts` (sections, hits, look, sound, text
+  flags, flavors, fallback BPM, defaults); Energetic/Cinematic map in as flavors
+  (`baseStyleId`); recipe resolution for `'auto'` (stored at build, P4).
+- **Look/grade renderer** (audit gap: both styles' `look` lists are empty and unrendered):
+  a color-grade layer — saturate/contrast/warmth/desaturation driven by `config.looks`,
+  applied through the one shared preview/export render function.
+- Minimal **Video Type chips on the length sheet** (Auto + two-word labels) so the two
+  extremes are watchable before the full UI.
+- Shuffle re-seeds strictly inside the recipe (locks unchanged); one undo per change.
+
+**Done when:** the same footage and music produce clearly different Hype vs Party videos
+the owner confirms by watching; recipe-range differentiation tests pass.
+
+*(`tests/recipes.test.ts` 25 tests + suite: lint 0 · tsc 0 · unit 301/301 (26 files) ·
+build 0 · e2e 39/39, 2026-12-06. All done-when lines met — Hype vs Party differ on the
+same inputs in arc shape (peak at ~30% vs ~74% of the timeline), cut rate (burst/1-beat
+vs 2-beat, mean slot length and slot count), hit density, order policy (random vs
+capture), Energy (80 vs 60) and grade (punchy vs warm), asserted in the unit suite; the
+owner still confirms by watching. **DEFAULTS flagged for the owner:**
+Auto's fallback is Party (`reason: "default"`, the addendum's microcopy example) and of
+ER-2's "Cinematic or Showcase" pair it picks Cinematic — Showcase is chip-only; picker
+thresholds live in `config.recipes.picker` (photoShare 0.8, oneClipSec 30, fastBpm 120,
+calmBpm 90, shortClipSec 3, shortShare 0.5); every recipe's numbers are DEFAULT
+(shares' midpoints sum to 1.0; Event Highlight's body share 0.72–0.78 to keep the sum);
+Hype randomizes order (`keepOrderDefault: false`), Party/Event/Showcase/Slideshow keep
+capture order; the project's style comes from the first flavor's `baseStyleId` only when
+no style is explicit — an explicit `styleId`/`style` (draft restore, Style drawer) wins,
+so `flavorId` may then disagree with `project.style`; the **look** is the resolved
+recipe's first look, falling back to the style's, and **a flavor does not alter the
+grade yet**; recipe grades/`resolved.reason` strings store but no picker microcopy or
+music-required warning UI ships in M5 (data only, LATER); per-recipe transition sfx
+(Fashion's shutter-on-cuts) stay LATER — the transition→sound map is still style-level;
+the chips are length-sheet-only for now (the editor tool row's Type UI arrives with the
+full UI milestone); `videoType` is store state, resets to Auto per batch and survives
+the build-cancel loop, so `confirmLength`'s signature never changed. e2e churn: photo-only
+batches now resolve Auto → Slideshow (Warm flavor → Cinematic style, sectioned photos,
+last slot 2.4 s), so editor/drafts slot-label expectations and shuffle Flow F (pick
+Energetic, undo back to Cinematic) were updated; no git run by the agent; all work
+uncommitted.)*
+
+## P2-M6 — Remaining v1 recipes
+
+Promo, Event Highlight, Party-flavors complete, Fashion, Showcase, Cinematic, Slideshow —
+each recipe's section shares, cut patterns, hit densities, looks, sound mappings and labels.
+
+**Done when:** each recipe passes its section/density checks and the owner approves each
+one by watching.
+
+*(`tests/recipes.test.ts` 11 new M18 checks + suite: lint 0 · tsc 0 · unit 312/312
+(26 files) · build 0 · e2e 39/39, 2026-12-06. All done-when lines met — every recipe now
+has a section/density check against its own Stage 05 line (exact share midpoints that
+tile to 1.0, density inside the brief's range, forbidden hits, labels, looks, order
+flags) plus a built-timeline sound test; the owner approves each one by watching through
+the length sheet's Video Type chips. **DEFAULTS flagged for the owner:**
+share midpoints were tightened to the brief's exact percentages where they had drifted
+(Hype 5/25/50/10/10, Party 55/15, Fashion 70/20, Showcase 60/15 — ranges remain as
+tuning slack since the planner takes midpoints); Promo's cut sound is `click` out of the
+brief's "soft whoosh, click and pop"; Hype's **build** gets a riser on every transition
+through the accelerating cuts (of "a riser through the build" — density tunable);
+Fashion overrides only cuts, so its dissolves keep the style's riser; Slideshow has no
+brief sound line, so a gentle override (whoosh/swell) was chosen over the style's
+impact/riser; Event Highlight overrides nothing — its brief line is ducking, and
+`crowdLevel` 0.5 stores that intent until the ambience/duck UI lands (LATER); Party's
+Sweet flavor now maps to the cinematic base style so flavors read differently (Classic
+stays energetic); Hype/Showcase/Cinematic flavor pairs still share one base style by
+identity (M5 flag); the recipe sound maps live in `engine/recipes.ts` with everything
+else recipe-shaped, pending Stage 16 config tuning; LATER: flavor-level Energy, crowd
+ambience, music-required microcopy (M9/M10). No e2e churn this milestone; no git run by
+the agent; all work uncommitted.)*
+
+## P2-M7 — Velocity edits
+
+Time-varying speed presets (slow ≈0.4× before the drop, ramp, snap to ~2×/normal on the
+drop) preserving slot duration; wired into the arc's build/peak and recipe allowances;
+export keeps frame blending.
+
+**Done when:** a Hype edit shows a clean ramp around the drop in preview and export, with a
+parity test and the beat grid unbroken.
+
+## P2-M8 — Kinetic text, Details and end card
+
+- Details sheet: title, subtitle/call-to-action, optional logo (imported as media), stored
+  in `project.details`; empty Details places no text.
+- Text planner: words popped on beats (seeded timing, existing text presets), energy scales
+  intensity; end card holds title/CTA/logo.
+
+**Done when:** words pop on beats from the user's Details, the end card renders in preview
+and export, and nothing is invented when Details are empty.
+
+## P2-M9 — UI
+
+Stage 06 complete: Type drawer in the tool row (recipes + flavors + description, rebuilds
+unlocked slots as one undo step), Energy slider (Calm→Hype) both surfaces, timeline
+section markers, Sound drawer's effects switch + volume, Shuffle-inside-recipe note, the
+Stage 06 microcopy — tool-row layout adapted for the two new buttons.
+
+**Done when:** every Stage 06 control works in e2e at the three sizes, each action is one
+undo step, and the Phase 1 suite stays green.
+
+## P2-M10 — Auto type, tuning and device test
+
+- Auto picker (P7 hints) with shown reason + "Auto picked X — change it anytime".
+- Human review: five footage sets (party, promo, sports/church, fashion, travel) rendered
+  under every recipe; owner rates energy, fit and sound; findings feed `config`.
+- Real mid-range Android performance pass (effect cap, preview quality fallback, export).
+
+**Done when:** the Stage 12 checklist passes (automated: determinism, differentiation,
+hook≤2s, drop≤50 ms, sfx on every required hit, preview/export parity) and the owner
+completes the five-set rating and the phone run.
+
+---
+
+*Not in this plan (LATER): speech-based hints/captions, subject cutouts, 3D tracking,
+face-aware framing, AI highlights, long-video splitting, transcript-driven recipes.*

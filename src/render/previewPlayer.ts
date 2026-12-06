@@ -11,8 +11,9 @@
  * stays light (Stage 10 performance budget).
  */
 import { config } from "@/config";
-import { duckSpansFor, sfxEvents, type DuckSpan } from "@/audio/mix";
-import type { Project, MediaAnalysis } from "@/engine/types";
+import { duckSpansFor, type DuckSpan } from "@/audio/mix";
+import { compileSfx } from "@/engine/sfx";
+import type { Project, MediaAnalysis, SfxEvent } from "@/engine/types";
 import { PreviewAudio } from "@/audio/previewGraph";
 import { readOpfsFile } from "@/storage/opfs";
 import { previewSizeFor } from "./canvasFit";
@@ -65,7 +66,8 @@ export class PreviewPlayer {
   private lastEmittedTenth = -1;
   /** M10: the mix's time events, computed once per attach from the extras. */
   private duckSpans: readonly DuckSpan[] = [];
-  private sfxList: ReturnType<typeof sfxEvents> = [];
+  /** P2-M3: the compiled `project.sfx[]` timeline, recomputed per attach. */
+  private sfxList: SfxEvent[] = [];
 
   onSnapshot: (snapshot: PlayerSnapshot) => void = () => {};
 
@@ -84,9 +86,13 @@ export class PreviewPlayer {
     this.time = 0;
     this.lastEmittedTenth = -1;
     // M10: one place computes the duck spans and effect events for both
-    // the bed automation and the scheduled sound effects.
+    // the bed automation and the scheduled sound effects. P2-M3: the sfx
+    // timeline recompiles here on every attach (any edit re-attaches the
+    // preview), so post-build slot edits can never desync a sound from its
+    // cut — and the output is by construction what build wrote to
+    // project.sfx (engine/sfx.ts compileSfx, one function for both ends).
     this.duckSpans = duckSpansFor(project, sound?.analyses);
-    this.sfxList = sfxEvents(project);
+    this.sfxList = compileSfx(project);
     this.audio.setMix(project.mix);
     const musicTask = sound?.musicPath
       ? readOpfsFile(sound.musicPath)
@@ -303,7 +309,9 @@ export class PreviewPlayer {
         if (!video.paused) video.pause();
         return;
       }
-      const desired = sourceTimeAt(target, t);
+      // Freeze (P2-M2): hold the source frame the freeze started on — the
+      // same rule export walks, so both paths show identical held pixels.
+      const desired = sourceTimeAt(target, t, project.hits);
       if (Math.abs(video.currentTime - desired) > config.playback.syncThresholdMs / 1000) {
         try {
           video.currentTime = desired; // picture follows the audio clock

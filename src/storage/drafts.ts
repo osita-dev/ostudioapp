@@ -16,8 +16,8 @@ import { config } from "@/config";
 import { getDb } from "@/storage/db";
 import type { Project } from "@/engine/types";
 
-/** Draft record version. Tracks PROJECT_VERSION in engine/build.ts (1). */
-export const DRAFT_VERSION = 1;
+/** Draft record version. Tracks PROJECT_VERSION in engine/build.ts (2). */
+export const DRAFT_VERSION = 2;
 
 /* ------------------------------------------------------------------ *
  * The schema: mirrors engine/types.ts Project exactly (M11 note at
@@ -43,6 +43,43 @@ const slotSchema = z.object({
   transitionOut: presetRefSchema.nullable(),
   sfx: z.string().nullable(),
   fill: z.enum(["none", "blur"]),
+  // Phase 2 (P2-M2): planner-owned roles — null until the arc/hit planners
+  // fill them at build (P2-M4), exactly as engine/types.ts declares them.
+  sectionRole: z
+    .enum(["hook", "build", "peak", "breathe", "body", "outro"])
+    .nullable(),
+  beatRole: z.enum(["accent", "hit", "drop", "fill"]).nullable(),
+});
+
+/** Phase 2 (P2-M2): the planner output and Details sheet on the project. */
+const sectionSchema = z.object({
+  role: z.enum(["hook", "build", "peak", "breathe", "body", "outro"]),
+  start: z.number(),
+  end: z.number(),
+});
+
+const hitSchema = z.object({
+  id: z.string(),
+  type: z.enum(["flash", "snap-zoom", "zoom-punch", "shake", "glitch", "freeze"]),
+  time: z.number(),
+  duration: z.number(),
+  slotId: z.string().optional(),
+  intensity: z.number(),
+  sfxId: z.string().optional(),
+});
+
+const sfxEventSchema = z.object({
+  id: z.string(),
+  sfxId: z.string(),
+  time: z.number(),
+  gain: z.number(),
+});
+
+const detailsSchema = z.object({
+  title: z.string().optional(),
+  subtitle: z.string().optional(),
+  cta: z.string().optional(),
+  logoMediaId: z.string().optional(),
 });
 
 const mixSchema = z.object({
@@ -80,6 +117,15 @@ const projectSchema = z.object({
   music: z.object({ mediaId: z.string(), offset: z.number() }).optional(),
   mix: mixSchema,
   text: z.array(textItemSchema),
+  // Phase 2 fields (P2-M2), mirroring engine/types.ts Project.
+  recipeId: z.string(),
+  resolved: z.object({ recipeId: z.string(), reason: z.string() }).nullable(),
+  flavorId: z.string(),
+  energy: z.number(),
+  sections: z.array(sectionSchema),
+  hits: z.array(hitSchema),
+  sfx: z.array(sfxEventSchema),
+  details: detailsSchema,
 });
 
 /* ------------------------------------------------------------------ *
@@ -105,6 +151,34 @@ const MIGRATIONS: Record<number, MigrationStep> = {
         )
       : data.slots;
     return { ...data, version: 1, mix, slots };
+  },
+  /**
+   * v1 → v2 (P2-M2, Stage 08): the Phase 2 fields a pre-Phase-2 draft never
+   * carried — Auto recipe with no resolution yet, empty planner outputs the
+   * next build fills (arc/hit planners, P2-M4), Energy at the P3 default,
+   * empty Details, and the two nullable planner roles on every slot.
+   */
+  1: (data) => {
+    const slots = Array.isArray(data.slots)
+      ? data.slots.map((slot) =>
+          typeof slot === "object" && slot !== null
+            ? { ...(slot as Record<string, unknown>), sectionRole: null, beatRole: null }
+            : slot,
+        )
+      : data.slots;
+    return {
+      ...data,
+      version: 2,
+      recipeId: "auto",
+      resolved: null,
+      flavorId: "",
+      energy: config.recipes.defaultEnergy,
+      sections: [],
+      hits: [],
+      sfx: [],
+      details: {},
+      slots,
+    };
   },
 };
 

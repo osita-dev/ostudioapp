@@ -28,3 +28,22 @@ export const transitionFade: TransitionPreset = {
     return progress * progress * (3 - 2 * progress);
   },
 };
+
+/**
+ * Whip (P2-M4, Stage 05 Hype: "glitch and whip transitions"): a fast
+ * cross-slot snap. The overlap is short (config.presets.whipSec); the
+ * outgoing shot holds, then the incoming one whips in over the middle 60%
+ * of the overlap with a smoothstep, so the swap reads as one motion with a
+ * hold-then-snap feel instead of a crossfade. Cross-slot like the others,
+ * so the slot keeps its own derived sfx (whoosh, via the style map).
+ */
+export const transitionWhip: TransitionPreset = {
+  overlapSec: (params) => params.durationSec ?? config.presets.whipSec,
+  alpha: (timeInOverlap, params) => {
+    const duration = params.durationSec ?? config.presets.whipSec;
+    if (duration <= 0) return 1;
+    const p = Math.min(Math.max(timeInOverlap / duration, 0), 1);
+    const q = Math.min(Math.max((p - 0.2) / 0.6, 0), 1); // middle 60% only
+    return q * q * (3 - 2 * q);
+  },
+};

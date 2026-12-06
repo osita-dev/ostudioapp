@@ -1,10 +1,11 @@
 /**
  * Shared sound mix (M10, Stage 13 done-when: "preview and export sound the
  * same"). Every decision about how the edit sounds — the balance gains,
- * the auto-ducking ramps and the transition sound-effect placement — is
- * computed by these pure functions and consumed by BOTH audio paths:
- * the live preview graph (src/audio/previewGraph.ts) and the export's
- * offline mix (src/audio/offlineMix.ts). One scheduler writes the duck
+ * the auto-ducking ramps (and, from P2-M3, the sfx timeline via
+ * engine/sfx.ts `compileSfx`) — is computed by these pure functions and
+ * consumed by BOTH audio paths: the live preview graph
+ * (src/audio/previewGraph.ts) and the export's offline mix
+ * (src/audio/offlineMix.ts). One scheduler writes the duck
  * automation onto any AudioParam, so the numbers and their timing are
  * identical in preview and export (Stage 07: "Effects and transitions are
  * pure functions of time, used identically by preview and export").
@@ -172,24 +173,8 @@ export function scheduleDuck(
   }
 }
 
-// ---- transition sound effects (FR-23, Stage 07) --------------------------
-
-/** One transition sound effect, placed at a transition time. */
-export interface SfxEvent {
-  time: number;
-  file: string;
-}
-
-/**
- * FR-23: every slot's `sfx` (derived from its transition by the builder or
- * the slot panel) sounds at that slot's end — the moment its transitionOut
- * plays. Sorted by time so both paths trigger in the same order.
- */
-export function sfxEvents(project: Pick<Project, "slots">): SfxEvent[] {
-  const events: SfxEvent[] = [];
-  for (const slot of project.slots) {
-    if (!slot.sfx) continue;
-    events.push({ time: slot.start + slot.duration, file: slot.sfx });
-  }
-  return events.sort((a, b) => a.time - b.time);
-}
+// ---- sound-effects timeline (FR-23, Stage 07; P5 rework) -----------------
+// P2-M3: the compiler moved to engine/sfx.ts — `compileSfx` merges the
+// transition rule below and the hit accents into the single `project.sfx[]`
+// timeline both audio paths consume. FR-23 itself is unchanged: each slot's
+// `sfx` still sounds at its transition time (its slot's end).

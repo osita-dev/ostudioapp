@@ -56,7 +56,7 @@ test("Flow H: reload restores the project exactly; Home lists the draft", async 
   );
   await expect(page.getByTestId("timeline-slot-3")).toHaveAttribute(
     "aria-label",
-    /photo-04\.png, 3\.0 seconds/,
+    /photo-04\.png, 2\.4 seconds/,
   );
   await expect(page.getByTestId("slot-lock-1")).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByTestId("preview-time")).toHaveText(/^0:00\./);

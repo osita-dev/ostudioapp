@@ -132,6 +132,7 @@ describe("config: values from the brief", () => {
       balanceWithMusic: 0.5,
       defaults: { ducking: false, balance: 0, muteOriginal: false },
       sfxGain: 0.8,
+      sfxVariants: 4, // P2-M3: seeded variants per synthesised sound
       peaksPerSec: 25,
       waveformRowHeightPx: 24,
     });
@@ -171,11 +172,12 @@ describe("config: values from the brief", () => {
     expect(config.sample.videoSliceSec).toBeLessThanOrEqual(config.holds.video.max);
   });
 
-  it("preset fallbacks: zooms 1.12, fade 0.5 s, slow 0.8, fast 1.6 (M2/M7, Stage 07/10)", () => {
+  it("preset fallbacks: zooms 1.12, fade 0.5 s, whip 0.18 s, slow 0.8, fast 1.6 (M2/M7/M14, Stage 07/10)", () => {
     expect(config.presets).toEqual({
       pushInZoom: 1.12,
       pullOutZoom: 1.12,
       fadeSec: 0.5,
+      whipSec: 0.18, // P2-M4 whip cross-slot length
       slowRate: 0.8,
       fastRate: 1.6,
     });

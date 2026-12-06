@@ -13,8 +13,9 @@
  */
 import { config } from "@/config";
 import { balanceGains, scheduleDuck, type DuckSpan } from "@/audio/mix";
+import { sfxVariant } from "@/engine/sfx";
 import { synthSfx } from "@/audio/synth";
-import type { MixSettings } from "@/engine/types";
+import type { MixSettings, SfxEvent } from "@/engine/types";
 
 export class PreviewAudio {
   private context: AudioContext | null = null;
@@ -140,13 +141,15 @@ export class PreviewAudio {
   }
 
   /**
-   * M10 FR-23: schedule every future transition effect on the context
-   * timeline — the same events, times and gains the export's mixer uses
-   * (audio/mix.ts sfxEvents). Called from play()/seek() so nothing fires
-   * while the preview is paused; `origin` is the project time at `when`.
+   * P2-M3 / FR-23: schedule the project's compiled `sfx[]` timeline (one
+   * `compileSfx` output for transitions AND hit accents — P5) on the
+   * context — the same events, times, gains and seeded variants the
+   * export's mixer renders (engine/sfx.ts). Called from play()/seek() so
+   * nothing fires while the preview is paused; `origin` is the project time
+   * at `when`.
    */
   startSfx(
-    events: readonly { time: number; file: string }[],
+    events: readonly SfxEvent[],
     when: number,
     origin: number,
     projectDuration: number,
@@ -155,17 +158,20 @@ export class PreviewAudio {
     const context = this.ensureContext();
     for (const event of events) {
       if (event.time <= origin || event.time >= projectDuration) continue;
-      let buffer = this.sfxBuffers.get(event.file) ?? null;
+      if (event.gain <= 0) continue;
+      const variant = sfxVariant(event);
+      const key = `${event.sfxId}#${variant}`;
+      let buffer = this.sfxBuffers.get(key) ?? null;
       if (!buffer) {
-        const pcm = synthSfx(event.file, context.sampleRate);
-        if (!pcm) continue; // unknown file: place nothing rather than fail
+        const pcm = synthSfx(event.sfxId, context.sampleRate, variant);
+        if (!pcm) continue; // unknown sound: place nothing rather than fail
         buffer = context.createBuffer(1, pcm.length, context.sampleRate);
         buffer.copyToChannel(pcm, 0);
-        this.sfxBuffers.set(event.file, buffer);
+        this.sfxBuffers.set(key, buffer);
       }
       const source = context.createBufferSource();
       const gain = context.createGain();
-      gain.gain.value = config.sound.sfxGain;
+      gain.gain.value = config.sound.sfxGain * event.gain;
       source.buffer = buffer;
       source.connect(gain).connect(this.master ?? context.destination);
       source.start(when + (event.time - origin));

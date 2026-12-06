@@ -26,8 +26,10 @@ import { Application, BlurFilter, Container, Filter, NoiseFilter, Sprite, Textur
 import { config } from "@/config";
 import type { Project, Slot } from "@/engine/types";
 import { glitchEffect, grainEffect, shakeEffect, vignetteEffect } from "@/presets/effects";
-import { resolveCamera, resolveEffect, resolveTransition } from "@/presets/registry";
-import { glitchFragment, vignetteFragment } from "./effectShaders";
+import { activeHits, evaluateHit } from "@/presets/hits";
+import { resolveCamera, resolveEffect, resolveLook, resolveTransition } from "@/presets/registry";
+import { projectLook, type GradeValues } from "@/presets/looks";
+import { glitchFragment, gradeFragment, vignetteFragment } from "./effectShaders";
 import { activeTexts, drawTextLayer } from "./textLayer";
 import { activeSlotIndex, transitionOverlap } from "./timeline";
 
@@ -127,6 +129,43 @@ export async function createStage(
   layer.addChild(blurOut, outgoing, blurIn, incoming, textSprite);
   app.stage.addChild(layer);
 
+  /**
+   * P2-M2 hits: the composed envelope of every hit covering this frame,
+   * folded once per frame before the slots draw (scales multiply, offsets
+   * add, flash and glitch take the max). Drawn last — a flash covers text.
+   */
+  const flashSprite = new Sprite(Texture.WHITE);
+  flashSprite.anchor.set(0.5);
+  flashSprite.position.set(width / 2, height / 2);
+  flashSprite.width = width;
+  flashSprite.height = height;
+  flashSprite.visible = false;
+  app.stage.addChild(flashSprite);
+
+  const hitState = { scale: 1, offsetX: 0, offsetY: 0, flash: 0, glitch: 0, seed: 0 };
+
+  const composeHits = (project: Project, time: number): void => {
+    hitState.scale = 1;
+    hitState.offsetX = 0;
+    hitState.offsetY = 0;
+    hitState.flash = 0;
+    hitState.glitch = 0;
+    hitState.seed = 0;
+    for (const hit of activeHits(project.hits, time)) {
+      const values = evaluateHit(hit, time);
+      hitState.scale *= values.scale;
+      hitState.offsetX += values.offsetX;
+      hitState.offsetY += values.offsetY;
+      if (values.flash > hitState.flash) hitState.flash = values.flash;
+      // Freeze is consumed by sourceTimeAt (preview seeks + export walk),
+      // never here — the picture already holds the frozen frame.
+      if (values.glitch >= hitState.glitch) {
+        hitState.glitch = values.glitch;
+        hitState.seed = values.seed;
+      }
+    }
+  };
+
   /** Effect filters are built once per stage and reused (uniforms updated). */
   const effectFilters = new Map<string, Filter>();
   function effectFilter(id: string): Filter | null {
@@ -154,6 +193,22 @@ export async function createStage(
           vignette: {
             uStrength: { value: config.effects.vignette.strength, type: "f32" },
             uInner: { value: config.effects.vignette.innerRadius, type: "f32" },
+          },
+        },
+      });
+      effectFilters.set(id, filter);
+      ownedFilters.push(filter);
+    }
+    if (!filter && id === "grade") {
+      // P2-M5: neutral defaults; applyEffect writes this frame's grade.
+      filter = Filter.from({
+        gl: { vertex: defaultFilterVert, fragment: gradeFragment },
+        resources: {
+          grade: {
+            uSat: { value: 1, type: "f32" },
+            uContrast: { value: 1, type: "f32" },
+            uWarmth: { value: 0, type: "f32" },
+            uDesat: { value: 0, type: "f32" },
           },
         },
       });
@@ -204,8 +259,11 @@ export async function createStage(
       offsetY += shake.offsetY * height;
     }
     sprite.texture = texture;
-    sprite.scale.set(fit * values.zoom);
-    sprite.position.set(width / 2 + offsetX, height / 2 + offsetY);
+    sprite.scale.set(fit * values.zoom * hitState.scale);
+    sprite.position.set(
+      width / 2 + offsetX + hitState.offsetX * width,
+      height / 2 + offsetY + hitState.offsetY * height,
+    );
     sprite.visible = true;
 
     // FR-24 blurred fill: a cover-fit copy of the same frame behind it.
@@ -221,46 +279,63 @@ export async function createStage(
     }
   };
 
-  /** Apply the active slot's look filter (or none) for this frame. */
-  const applyEffect = (slot: Slot | null, time: number): void => {
+  /**
+   * The look filters for this frame: the project's color grade (P2-M5)
+   * first, then the active slot effect plus any hit glitch (P2-M2) on one
+   * list - hits never fork the render path. Shake stays a position offset
+   * (drawSlot folds both effects and hits in) and flash is the sprite above,
+   * so only filter-based looks pass through here.
+   */
+  const applyEffect = (slot: Slot | null, time: number, grade: GradeValues | null): void => {
+    const filters: Filter[] = [];
+    if (grade) {
+      const filter = effectFilter("grade");
+      if (filter) {
+        const uniforms = filter.resources.grade.uniforms as Record<string, number>;
+        uniforms.uSat = grade.saturate;
+        uniforms.uContrast = grade.contrast;
+        uniforms.uWarmth = grade.warmth;
+        uniforms.uDesat = grade.desaturate;
+        filters.push(filter);
+      }
+    }
     const id = slot?.effect?.id ?? null;
     const params = slot?.effect?.params ?? {};
-    if (!id || !slot || !resolveEffect(id)) {
-      layer.filters = null;
-      return;
+    let effectGlitch = 0;
+    let effectSeed = 0;
+    if (id && slot && resolveEffect(id)) {
+      if (id === "grain") {
+        const values = grainEffect(time - slot.start, params);
+        grainFilter ??= new NoiseFilter({ noise: values.amount, seed: values.seed });
+        grainFilter.noise = values.amount;
+        grainFilter.seed = values.seed;
+        filters.push(grainFilter);
+      } else if (id === "glitch") {
+        const values = glitchEffect(time - slot.start, params);
+        effectGlitch = values.amount;
+        effectSeed = values.seed;
+      } else if (id === "vignette") {
+        const filter = effectFilter("vignette");
+        if (filter) {
+          const values = vignetteEffect(time - slot.start, params);
+          const uniforms = filter.resources.vignette.uniforms as Record<string, number>;
+          uniforms.uStrength = values.strength;
+          filters.push(filter);
+        }
+      }
+      // shake: a position offset, not a look (returns without a filter).
     }
-    if (id === "shake") {
-      layer.filters = null; // shake is a position offset, not a look
-      return;
-    }
-    if (id === "grain") {
-      const values = grainEffect(time - slot.start, params);
-      grainFilter ??= new NoiseFilter({ noise: values.amount, seed: values.seed });
-      grainFilter.noise = values.amount;
-      grainFilter.seed = values.seed;
-      layer.filters = [grainFilter];
-      return;
-    }
-    if (id === "glitch") {
+    const glitchAmount = Math.max(effectGlitch, hitState.glitch);
+    if (glitchAmount > 0) {
       const filter = effectFilter("glitch");
-      if (!filter) return;
-      const values = glitchEffect(time - slot.start, params);
-      const uniforms = filter.resources.glitch.uniforms as Record<string, number>;
-      uniforms.uAmount = values.amount;
-      uniforms.uSeed = values.seed;
-      layer.filters = [filter];
-      return;
+      if (filter) {
+        const uniforms = filter.resources.glitch.uniforms as Record<string, number>;
+        uniforms.uAmount = glitchAmount;
+        uniforms.uSeed = hitState.glitch >= effectGlitch ? hitState.seed : effectSeed;
+        filters.push(filter);
+      }
     }
-    if (id === "vignette") {
-      const filter = effectFilter("vignette");
-      if (!filter) return;
-      const values = vignetteEffect(time - slot.start, params);
-      const uniforms = filter.resources.vignette.uniforms as Record<string, number>;
-      uniforms.uStrength = values.strength;
-      layer.filters = [filter];
-      return;
-    }
-    layer.filters = null;
+    layer.filters = filters.length > 0 ? filters : null;
   };
 
   /** Upload the text layer for this frame (or hide it when nothing shows). */
@@ -281,6 +356,11 @@ export async function createStage(
   };
 
   const renderFrame = (project: Project, time: number): void => {
+    composeHits(project, time); // P2-M2: fold every active hit before drawing
+    // P2-M5: the project's grade for this frame (recipe look, else style).
+    const lookRef = projectLook(project);
+    const lookFn = lookRef ? resolveLook(lookRef.id) : null;
+    const grade = lookRef && lookFn ? lookFn(time, lookRef.params ?? {}) : null;
     const slots = project.slots;
     let index = activeSlotIndex(slots, time);
     if (index < 0 && slots.length > 0) {
@@ -327,8 +407,10 @@ export async function createStage(
       blurIn.visible = false;
     }
 
-    applyEffect(slot, time);
+    applyEffect(slot, time, grade);
     drawText(project, time);
+    flashSprite.alpha = hitState.flash; // P2-M2: white blow-out over everything
+    flashSprite.visible = hitState.flash > 0;
     app.render();
   };
 

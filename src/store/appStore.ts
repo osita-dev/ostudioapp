@@ -33,6 +33,7 @@ import {
   fillFor,
   findBestParts,
   makeGrid,
+  recipeSetup,
   refRate,
   resolveTargetLength,
   type BeatGrid,
@@ -40,6 +41,7 @@ import {
   type BuildMediaInput,
   type LockedSlot,
 } from "@/engine/build";
+import { getRecipe } from "@/engine/recipes";
 import {
   appendSlots,
   applyTrim,
@@ -165,6 +167,11 @@ interface AppState {
   musicFraction: number;
   /** M6: the open length sheet — the imported items the options derive from. */
   lengthSheet: { items: FittingItem[] } | null;
+  /**
+   * P2-M5 (ER-1): the Video Type the length sheet's chips hold — "auto"
+   * (the hint picker) or a recipe id. Pre-build state, no undo needed.
+   */
+  videoType: string;
   /** M7: non-null while the Building screen runs (Flow A step 5). */
   building: BuildingProgress | null;
   /** M7: what the active project was built from — Flow G re-snaps against it. */
@@ -195,6 +202,8 @@ interface AppState {
   openLengthSheet(items: FittingItem[]): Promise<LengthChoice>;
   /** M6: Build — closes the sheet and hands the choice to the waiting import batch. */
   confirmLength(choice: LengthChoice): void;
+  /** P2-M5 (ER-1): tap a Video Type chip — pre-build state, so no undo step. */
+  setVideoType(id: string): void;
   /**
    * M8 Flow D (FR-15/16/19): re-run the engine with a new seed for the
    * unlocked slots. Returns false without a history entry when every slot is
@@ -533,6 +542,14 @@ async function restoreProject(project: Project): Promise<boolean> {
       projectId: project.id,
       keepOrder: project.keepOrder,
       locks: locksFrom(project),
+      // P2-M5 / P4: restore replays the recipe that already ran — Auto
+      // re-resolves only on a full rebuild, so a draft reopens exactly as
+      // it was saved (resolved null = pre-recipe draft stays recipe-less).
+      recipeId: project.recipeId,
+      recipe: project.resolved ? getRecipe(project.resolved.recipeId) ?? undefined : undefined,
+      recipeReason: project.resolved?.reason,
+      flavorId: project.flavorId,
+      energy: project.energy,
     };
 
     useAppStore.setState({
@@ -614,6 +631,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   musicPhase: "idle",
   musicFraction: 0,
   lengthSheet: null,
+  videoType: "auto", // P2-M5: Auto first and selected (ER-1)
   building: null,
   buildInputs: null,
   history: [],
@@ -679,7 +697,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     );
     const fittingItems = usable.map(({ kind, duration }) => ({ kind, duration }));
 
-    set({ importing: null });
+    // P2-M5: a new batch starts on Auto (ER-1 "Auto first and selected");
+    // the cancel loop below re-opens the sheet without re-entering here, so
+    // a choice made for this batch survives a cancelled build.
+    set({ importing: null, videoType: "auto" });
 
     // M6, Flow A step 4 + FR-10: the length sheet opens while the analysis
     // phase runs behind it — the batch continues only when the user has
@@ -757,6 +778,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       let grid: BeatGrid | null = null;
       let project: Project | null = null;
 
+      // P2-M5: the same recipe setup the builder uses — the grid step has to
+      // agree with buildProject, or parts.grid would silently drop the
+      // recipe's fallback BPM and its flavor's style (an Auto pick would
+      // cut to the wrong tempo).
+      const setup = recipeSetup(inputs);
+      const gridStyle = getStyle(inputs.styleId ?? setup.styleId ?? DEFAULT_STYLE_ID);
+      const makeBuildGrid = (): BeatGrid =>
+        makeGrid(gridStyle, target, inputs.beatMap ?? null, setup.recipe?.fallbackBpm);
+
       for (let i = 0; i < steps.length; i += 1) {
         const startedAt = Date.now();
         await hold(0); // paint this step as the current one before its work
@@ -768,12 +798,11 @@ export const useAppStore = create<AppState>((set, get) => ({
         } else if (step.id === "best-parts") {
           windows = findBestParts(inputs.media, inputs.analyses);
         } else if (step.id === "beats") {
-          grid = makeGrid(getStyle(inputs.styleId ?? DEFAULT_STYLE_ID), target, inputs.beatMap ?? null);
+          grid = makeBuildGrid();
         } else {
           project = buildProject(inputs, {
             windows: windows ?? findBestParts(inputs.media, inputs.analyses),
-            grid:
-              grid ?? makeGrid(getStyle(inputs.styleId ?? DEFAULT_STYLE_ID), target, inputs.beatMap ?? null),
+            grid: grid ?? makeBuildGrid(),
           });
         }
         if (buildCancel) break;
@@ -810,6 +839,9 @@ export const useAppStore = create<AppState>((set, get) => ({
         seed: config.build.defaultSeed,
         now: Date.now(),
         projectId: nanoid(),
+        // P2-M5: with no footage the picker resolves nothing (Flow J keeps
+        // the empty build recipe-less), but the setting rides along.
+        recipeId: get().videoType,
       };
       project = buildProject(builtInputs);
     } else {
@@ -822,6 +854,9 @@ export const useAppStore = create<AppState>((set, get) => ({
           seed: config.build.defaultSeed,
           now: Date.now(),
           projectId: nanoid(),
+          // P2-M5 (ER-1): the Video Type the sheet's chips hold — read per
+          // attempt so the cancel loop's re-pick builds with the new chip.
+          recipeId: get().videoType,
         };
         project = await runBuild(inputs);
         if (project) {
@@ -980,6 +1015,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     lengthPromise = null;
     resolve?.(choice);
   },
+
+  setVideoType: (id) => set({ videoType: id }),
 
   shuffle: () => {
     const { activeProject, buildInputs, beatMap } = get();

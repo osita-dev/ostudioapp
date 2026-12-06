@@ -141,7 +141,7 @@ export async function exportProject(request: ExportRequest): Promise<void> {
       for (const visibleSlot of visible) {
         const item = byId.get(visibleSlot.mediaId);
         if (!item) continue;
-        const sourceTime = item.kind === "video" ? sourceTimeAt(visibleSlot, time) : 0;
+        const sourceTime = item.kind === "video" ? sourceTimeAt(visibleSlot, time, project.hits) : 0;
         await textures.ensure(item, sourceTime);
       }
       textures.releaseExcept(visible.map((visibleSlot) => visibleSlot.mediaId));

@@ -19,20 +19,28 @@
  * inputs are Flow D's controls (FR-15..19), and one shuffle is one call.
  */
 import { config } from "@/config";
+import { planArc, sectionAt, storedSections, type ArcPlan } from "./arc";
+import { cutPace, videoFloorSec } from "./cutPatterns";
 import { autoSeconds, type LengthChoice } from "./fitting";
+import { planHits } from "./hits";
+import { autoPick, getRecipe } from "./recipes";
 import { createRng, pick, weightedPick, type Rng } from "./random";
 import { DEFAULT_STYLE_ID, getStyle } from "./styles";
+import { compileSfx } from "./sfx";
 import type {
   AnalysisWindow,
   BeatMap,
+  BeatRole,
+  Hit,
   MediaAnalysis,
   PresetRef,
   Project,
+  Recipe,
   Slot,
   StylePreset,
 } from "./types";
 
-const PROJECT_VERSION = 1;
+const PROJECT_VERSION = 2; // v2: Phase 2 fields arrive (P2-M2, Stage 08)
 const EPS = 1e-6;
 
 /** Six decimals kill float drift so two runs deep-equal. */
@@ -75,6 +83,25 @@ export interface BuildInputs {
    * analysis alternatives with the seed, instead of cycling them by use.
    */
   shuffleWindows?: boolean;
+  /**
+   * P2-M5 (ER-1): the user's Video Type setting — undefined = Phase 1's
+   * no-recipe build, "auto" = the ER-2 hint picker, a recipe id = that
+   * recipe (unknown ids fall back to the no-recipe behavior). `recipe`
+   * below stays the explicit-object path (P2-M4 tests, draft restore) and
+   * always wins over the setting.
+   */
+  recipeId?: string;
+  /**
+   * P2-M4: an explicit recipe object, bypassing the recipeId setting.
+   * Absent the builder behaves exactly as Phase 1 did when recipeId is
+   * also absent: no sections, no hits, style pacing.
+   */
+  recipe?: Recipe;
+  /** P3: Energy 0..100; defaults to the recipe's (or config). */
+  energy?: number;
+  flavorId?: string;
+  /** Why this recipe (P4 `resolved.reason`); "explicit" by default. */
+  recipeReason?: string;
 }
 
 /**
@@ -152,12 +179,19 @@ export function findBestParts(
 /**
  * "Finding beats" (Stage 07): with music, snap the track's BPM grid to its
  * first beat and back-shift the phase into (-beatSec, 0]; without music use
- * the style's default tempo (energetic 120 BPM). The grid keeps marching past
- * the end of the track so a longer edit stays on-beat.
+ * the recipe's fallback tempo when one is given (Stage 07: "with no music,
+ * use the recipe's fallback tempo"), else the style's default (energetic
+ * 120 BPM). The grid keeps marching past the end of the track so a longer
+ * edit stays on-beat.
  */
-export function makeGrid(style: StylePreset, target: number, beatMap?: BeatMap | null): BeatGrid {
+export function makeGrid(
+  style: StylePreset,
+  target: number,
+  beatMap?: BeatMap | null,
+  fallbackBpm?: number,
+): BeatGrid {
   const music = beatMap && beatMap.beats.length > 0 ? beatMap : null;
-  const bpm = music ? music.bpm : style.defaultBpm;
+  const bpm = music ? music.bpm : fallbackBpm ?? style.defaultBpm;
   const beatSec = 60 / bpm;
   let origin = 0;
   if (music) {
@@ -177,12 +211,59 @@ export function makeGrid(style: StylePreset, target: number, beatMap?: BeatMap |
 }
 
 /**
+ * P2-M5: what the user's Video Type setting resolves to for one build.
+ * Shared by `buildProject` and the store's grid step (appStore.runBuild) so
+ * the pre-built beat grid and the builder agree on recipe, flavor and
+ * style — otherwise `parts.grid` would silently drop the recipe's
+ * fallback BPM. Resolution order:
+ *
+ * 1. `inputs.recipe` — an explicit object (P2-M4 tests, draft restore)
+ *    always wins; reason is `recipeReason` or "explicit".
+ * 2. `recipeId: "auto"` — the ER-2 hint picker; the reason is the hint
+ *    that matched ("mostly photos", "fast music", …), stored P4-style on
+ *    `project.resolved`. Empty media resolves nothing (Flow J).
+ * 3. `recipeId: <id>` — that recipe when it exists, reason "explicit".
+ * 4. Absent or unknown id — no recipe: Phase 1 behavior, unchanged.
+ */
+export interface RecipeSetup {
+  recipe: Recipe | null;
+  reason: string;
+  flavor: Recipe["flavors"][number] | null;
+  /** The flavor's base style (null = caller's own default). */
+  styleId: string | null;
+}
+
+export function recipeSetup(inputs: BuildInputs): RecipeSetup {
+  const none: RecipeSetup = { recipe: null, reason: "explicit", flavor: null, styleId: null };
+  const withRecipe = (recipe: Recipe, reason: string): RecipeSetup => {
+    // An unknown flavorId falls back to the recipe's first flavor (DEFAULT).
+    const flavor =
+      recipe.flavors.find((f) => f.id === inputs.flavorId) ?? recipe.flavors[0] ?? null;
+    return { recipe, reason, flavor, styleId: flavor?.baseStyleId ?? null };
+  };
+  if (inputs.recipe) return withRecipe(inputs.recipe, inputs.recipeReason ?? "explicit");
+  if (inputs.recipeId === "auto") {
+    const picked = autoPick(inputs.media, inputs.beatMap ?? null);
+    return picked ? withRecipe(picked.recipe, picked.reason) : none;
+  }
+  if (inputs.recipeId) {
+    const recipe = getRecipe(inputs.recipeId);
+    if (recipe) return withRecipe(recipe, "explicit");
+  }
+  return none;
+}
+
+/**
  * The built edit: one slot per placement, every cut on the beat grid inside
  * the item's comfortable range, style choices from the seeded generator
  * (Stage 07 rules: no transition twice in a row, heavy effects capped).
  */
 export function buildProject(inputs: BuildInputs, parts?: BuildParts): Project {
-  const style = inputs.style ?? getStyle(inputs.styleId ?? DEFAULT_STYLE_ID);
+  // P2-M5: resolve the Video Type first — the flavor picks the style below.
+  const setup = recipeSetup(inputs);
+  const recipe = setup.recipe;
+  const style =
+    inputs.style ?? getStyle(inputs.styleId ?? setup.styleId ?? DEFAULT_STYLE_ID);
   const seed = inputs.seed ?? config.build.defaultSeed;
   const rng = createRng(seed);
   const target = resolveTargetLength(inputs.media, inputs.length);
@@ -190,7 +271,14 @@ export function buildProject(inputs: BuildInputs, parts?: BuildParts): Project {
 
   const items = inputs.media.filter((item) => item.kind === "video" || item.kind === "photo");
   const windows = parts?.windows ?? findBestParts(items, inputs.analyses);
-  const grid = parts?.grid ?? makeGrid(style, target, inputs.beatMap ?? null);
+  const grid = parts?.grid ?? makeGrid(style, target, inputs.beatMap ?? null, recipe?.fallbackBpm);
+
+  // P2-M4: with a recipe, the arc planner lays the sections down before any
+  // slot exists (Stage 09 steps 1-3); without one nothing changes (Phase 1).
+  const energy = inputs.energy ?? recipe?.defaultEnergy ?? config.recipes.defaultEnergy;
+  const arc: ArcPlan | null = recipe
+    ? planArc({ recipe, duration: target, energy, drop: grid.drops[0] ?? null, grid })
+    : null;
 
   // Stage 07: the number of slots comes from length divided by pacing
   // (the style's average beats per slot × the beat length).
@@ -225,10 +313,13 @@ export function buildProject(inputs: BuildInputs, parts?: BuildParts): Project {
     minBeats,
     maxBeats,
     shuffleWindows: inputs.shuffleWindows === true,
+    arc,
+    cutProgress: new Map(),
   };
 
   // Walk: place items in capture order until another comfortable slot would
   // pass the target. "reuse" keeps cycling items with alternative windows.
+  ctx.cutProgress = new Map(); // fresh per walk (accelerating counts start at 0)
   const base: Placement[] = [];
   {
     const instanceCount = new Map<string, number>();
@@ -258,7 +349,10 @@ export function buildProject(inputs: BuildInputs, parts?: BuildParts): Project {
   // their positions (FR-18). Without locks and with capture order kept (the
   // first build and the keep-order shuffle), the walk above is final.
   const locks = inputs.locks ?? new Map<number, LockedSlot>();
-  const keepOrder = inputs.keepOrder ?? true;
+  // FR-18 default stays capture order; a recipe's own default (Stage 05
+  // "capture order by default" for Party/Event/Showcase/Slideshow) wins
+  // when the input says nothing — Hype and friends randomize (P2-M5).
+  const keepOrder = inputs.keepOrder ?? recipe?.keepOrderDefault ?? true;
   const placed =
     locks.size > 0 || !keepOrder ? remapPlacements(base, locks, keepOrder, items, ctx) : base;
 
@@ -267,27 +361,54 @@ export function buildProject(inputs: BuildInputs, parts?: BuildParts): Project {
   // slot (no cut follows it, so the grid holds). A locked slot never grows —
   // the lock pins its duration (FR-16). Stops short when the footage
   // simply cannot fill the target — the length sheet already warned.
+  // P2-M4: with an arc plan, growth never crosses a section boundary and
+  // never stretches a burst section (frame-locked cuts stay frame-locked).
+  const slotStarts = (): number[] => {
+    const starts: number[] = [];
+    let s = 0;
+    for (const p of placed) {
+      starts.push(s);
+      s = r6(s + p.duration);
+    }
+    return starts;
+  };
+  const sectionRoom = (start: number, duration: number): number => {
+    if (!arc) return Number.POSITIVE_INFINITY;
+    const section = sectionAt(arc.sections, start);
+    if (!section) return Number.POSITIVE_INFINITY;
+    if (section.cutPattern === "burst") return 0; // no growth inside bursts
+    return Math.max(0, section.end - start - duration);
+  };
+
   const total = () => placed.reduce((sum, p) => r6(sum + p.duration), 0);
   let deficit = r6(target - total());
   while (deficit >= grid.beatSec - EPS) {
     let extended = false;
+    let start = 0;
     for (const p of placed) {
-      if (!p.locked && headroom(p) >= grid.beatSec - EPS) {
+      const room = sectionRoom(start, p.duration);
+      if (
+        !p.locked &&
+        headroom(p) >= grid.beatSec - EPS &&
+        room >= grid.beatSec - EPS
+      ) {
         p.duration = r6(p.duration + grid.beatSec);
         deficit = r6(deficit - grid.beatSec);
         extended = true;
         if (deficit < grid.beatSec - EPS) break;
       }
+      start = r6(start + p.duration);
     }
     if (!extended) break;
   }
   if (deficit > EPS && placed.length > 0) {
     // The tail goes into the last slot with room; locked ones are skipped so
-    // pinned durations hold. With no locks this is the plain last-slot step.
+    // pinned durations hold, and arc-boundary slots stay in their section.
+    const starts = slotStarts();
     for (let i = placed.length - 1; i >= 0; i -= 1) {
       const p = placed[i] as Placement;
       if (p.locked) continue;
-      const room = headroom(p);
+      const room = Math.min(headroom(p), sectionRoom(starts[i] as number, p.duration));
       if (room > EPS) {
         const add = Math.min(room, deficit);
         p.duration = r6(p.duration + add);
@@ -325,6 +446,9 @@ export function buildProject(inputs: BuildInputs, parts?: BuildParts): Project {
       transitionOut: null,
       sfx: null,
       fill: fillFor(p.item),
+      // P2-M2: planner-owned roles — filled by arc/hit planners in P2-M4.
+      sectionRole: null,
+      beatRole: null,
     });
   }
 
@@ -378,7 +502,17 @@ export function buildProject(inputs: BuildInputs, parts?: BuildParts): Project {
       }
     }
 
-    slot.sfx = (slot.transitionOut ? style.allowed.sfx[slot.transitionOut.id] : undefined) ?? null;
+    // P2-M6: transition sounds resolve recipe-first — the section's pinned
+    // sound (Hype's burst hook carries the same shutter on every burst cut,
+    // ER-10), then the recipe-wide map (Fashion's shutter, Party's pops,
+    // Showcase's whooshes), then the style's map (the Phase 1 rule).
+    const tId = slot.transitionOut?.id;
+    let sfx: string | undefined;
+    if (tId) {
+      const section = arc ? sectionAt(arc.sections, slot.start) : null;
+      sfx = (section ? recipe?.sound.sectionSfx?.[section.role] : undefined) ?? recipe?.sound.sfx?.[tId] ?? style.allowed.sfx[tId];
+    }
+    slot.sfx = sfx ?? null;
   }
 
   // Stage 07: leftovers of a selection build are the "skipped clips" list.
@@ -392,6 +526,29 @@ export function buildProject(inputs: BuildInputs, parts?: BuildParts): Project {
     }
   }
   const skippedMediaIds = items.filter((item) => !placedIds.has(item.id)).map((item) => item.id);
+
+  // P2-M4 (Stage 09 steps 5 + roles): the hit planner runs over the built
+  // slots, then every slot gets its section role (arc map) and beat role
+  // (drop > hit > downbeat accent > fill). Without a recipe both stay null —
+  // Phase 1 projects, including migrated drafts, are untouched.
+  const hits: Hit[] =
+    recipe && arc
+      ? planHits({
+          recipe,
+          sections: arc.sections,
+          slots,
+          grid,
+          drop: arc.drop,
+          energy,
+          seed,
+        })
+      : [];
+  if (arc) {
+    for (const slot of slots) {
+      slot.sectionRole = sectionAt(arc.sections, slot.start)?.role ?? null;
+      slot.beatRole = beatRoleFor(slot, grid, hits, arc.drop);
+    }
+  }
 
   return {
     version: PROJECT_VERSION,
@@ -412,6 +569,18 @@ export function buildProject(inputs: BuildInputs, parts?: BuildParts): Project {
     ...(inputs.beatMap ? { music: { mediaId: inputs.beatMap.mediaId, offset: 0 } } : {}),
     mix: { ...config.sound.defaults },
     text: [],
+    // --- Phase 2 (P2-M2, Stage 08): fields the planners fill in ---
+    // P4 (P2-M5): the user's Video Type setting rides along unchanged;
+    // `resolved` records what actually ran — "explicit" or the Auto
+    // picker's hint ("fast music", "mostly photos", …).
+    recipeId: inputs.recipeId ?? "auto",
+    resolved: recipe ? { recipeId: recipe.id, reason: setup.reason } : null,
+    flavorId: setup.flavor?.id ?? "", // the flavor that picked the style above
+    energy, // P3: Energy 0..100 (defaults to the recipe's, then 50)
+    sections: arc ? storedSections(arc) : [], // arc planner output (P2-M4)
+    hits, // hit planner output (P2-M4)
+    sfx: compileSfx({ slots, hits }), // one compiled timeline: transitions + hits (P5, P2-M3)
+    details: {}, // Details sheet untouched
   };
 }
 
@@ -427,12 +596,21 @@ interface PlaceCtx {
   minBeats: number;
   maxBeats: number;
   shuffleWindows: boolean;
+  /** P2-M4: the arc plan (null = Phase 1 behaviour, style pacing only). */
+  arc: ArcPlan | null;
+  /** Cuts already made per section (key: section start) — reset per walk. */
+  cutProgress: Map<number, number>;
 }
 
 /**
  * One unlocked slot: the Stage 07 walk body, shared by the first build and
  * the M8 remap pass so both place exactly the same way. Returns null when
  * another slot would pass the target (the walk stops there).
+ *
+ * P2-M4: when the context carries an arc plan, the slot is contained by its
+ * section (never crossing a boundary), paced by the section's cut pattern
+ * (cutPace), and burst sections cut 3-8 frame slices off-grid — the gated
+ * exception to config.holds.video.min.
  */
 function placeItem(
   item: BuildMediaInput,
@@ -441,17 +619,65 @@ function placeItem(
   ctx: PlaceCtx,
   instanceCount: Map<string, number>,
 ): Placement | null {
-  const { style, grid, rng, fitMode } = ctx;
-  const lo = item.kind === "photo" ? config.holds.photo.min : config.holds.video.min;
-  if (remaining < lo - EPS) return null;
+  const { style, grid, rng, fitMode, arc } = ctx;
+  const section = arc ? sectionAt(arc.sections, cursor) : null;
+  const progress = section ? (ctx.cutProgress.get(section.start) ?? 0) : 0;
+  const pace = section && arc ? cutPace(section, progress, arc.drop) : null;
+  const isBurst = pace?.kind === "burst";
+  const lo = isBurst
+    ? videoFloorSec() // burst: 3-8 frames, not the comfort floor (gated exception)
+    : item.kind === "photo"
+      ? config.holds.photo.min
+      : config.holds.video.min;
+  // Sections are hard containers: a slot never runs past its section end.
+  const gap = section ? section.end - cursor : Number.POSITIVE_INFINITY;
+  const avail = section ? Math.min(remaining, gap) : remaining;
+  // Boundary stub: when less than the comfort floor remains to the section
+  // end, the boundary wins and the section finishes in one short slot (rhythm
+  // units are beats, so the stub is a beat-ish tail, not an arbitrary sliver).
+  const loEff = Math.min(lo, Math.max(gap, 0));
+  if (remaining < lo - EPS) return null; // Phase 1: another slot would pass the target
+  if (avail < loEff - EPS) return null;
 
   const instance = (instanceCount.get(item.id) ?? 0) + 1;
   instanceCount.set(item.id, instance);
+  const done = () => {
+    if (section) ctx.cutProgress.set(section.start, progress + 1);
+  };
+
+  // Burst (Stage 07): frame-count cuts, off-grid by design, source-aware.
+  if (isBurst) {
+    const burst = config.planner.cuts.burst;
+    const frames = burst.framesMin + Math.floor(rng() * (burst.framesMax - burst.framesMin + 1));
+    const duration = r6(Math.min(frames / config.canvas.fps, avail));
+    if (item.kind === "photo") {
+      done();
+      return { item, instance, duration, window: null, speed: { id: "normal" } };
+    }
+    const window = windowFor(
+      item,
+      instance,
+      ctx.analyses,
+      ctx.windows,
+      ctx.shuffleWindows ? rng : undefined,
+    );
+    const span = window.end - window.start;
+    const rate = span > EPS ? Math.min(1, span / duration) : 1; // never run dry
+    done();
+    return { item, instance, duration, window, speed: speedRefFor(r6(rate)) };
+  }
 
   if (item.kind === "photo") {
     // Photos hold near their default, snapped to the nearest beat, inside 2..5s.
-    const hi = Math.min(config.holds.photo.max, remaining);
-    const end = snapEnd(grid, cursor, lo, hi, cursor + config.holds.photo.default);
+    const hi = Math.min(config.holds.photo.max, avail);
+    let desired = cursor + config.holds.photo.default;
+    if (section) desired = Math.min(desired, section.end); // boundary forces the cut
+    if (section && gap < lo - EPS) desired = section.end; // stub: finish the section
+    const exact = section && Math.abs(desired - section.end) < EPS;
+    const end = exact
+      ? r6(clamp(desired, cursor + loEff, cursor + hi))
+      : snapEnd(grid, cursor, loEff, hi, desired);
+    done();
     return { item, instance, duration: r6(end - cursor), window: null, speed: { id: "normal" } };
   }
 
@@ -470,23 +696,49 @@ function placeItem(
     forcedSlow ??
     (style.allowed.speed.length > 0 ? pick(rng, style.allowed.speed) : ({ id: "normal" } as PresetRef));
   const pickedRate = refRate(speedRef);
-  const k = ctx.minBeats + Math.floor(rng() * (ctx.maxBeats - ctx.minBeats + 1)); // seeded beats per slot
+  // Beats for this cut: the section's pattern decides with an arc plan,
+  // else the style's seeded range (Phase 1, unchanged).
+  let k: number;
+  if (!pace) {
+    k = ctx.minBeats + Math.floor(rng() * (ctx.maxBeats - ctx.minBeats + 1));
+  } else if (pace.kind === "beats") {
+    k = pace.beats;
+  } else {
+    const [pLo, pHi] = pace.beats;
+    k = pLo + Math.floor(rng() * (pHi - pLo + 1));
+    k = Math.max(1, k);
+  }
   const hi = Math.min(
     config.holds.video.max,
-    remaining,
-    Math.max(lo, span / pickedRate), // the slice must cover duration × rate
+    avail,
+    Math.max(loEff, span / pickedRate), // the slice must cover duration × rate
   );
   // Stage 07: cuts land on the beat grid — a drop inside the comfortable
   // window wins, so the cut lands on it. Only styles whose on-drop pacing is
   // shorter than their slowest pacing pull cuts to drops (energetic: 1 < 2;
-  // cinematic's steady 4-beat cut is not pulled short by a drop).
+  // cinematic's steady 4-beat cut is not pulled short by a drop). With an
+  // arc plan the section pattern owns this (drop-cut returns forceAt).
   const dropCut =
-    style.beatsPerSlot.onDrop < ctx.maxBeats
-      ? grid.drops.find((d) => d > cursor + lo - EPS && d <= cursor + hi + EPS)
-      : undefined;
-  const end = snapEnd(grid, cursor, lo, hi, dropCut ?? cursor + k * grid.beatSec);
+    arc
+      ? undefined
+      : style.beatsPerSlot.onDrop < ctx.maxBeats
+        ? grid.drops.find((d) => d > cursor + loEff - EPS && d <= cursor + hi + EPS)
+        : undefined;
+  let desired = dropCut ?? cursor + k * grid.beatSec;
+  if (section) desired = Math.min(desired, section.end); // never past the boundary
+  if (pace && pace.kind === "range" && pace.forceAt != null) {
+    if (pace.forceAt <= cursor + hi + EPS && pace.forceAt > cursor + loEff - EPS) {
+      desired = Math.min(desired, pace.forceAt); // exact drop cut (Stage 07)
+    }
+  }
+  if (section && gap < lo - EPS) desired = section.end; // stub: finish the section
+  const exact = section != null && Math.abs(desired - section.end) < EPS;
+  const end = exact
+    ? r6(clamp(desired, cursor + loEff, cursor + hi))
+    : snapEnd(grid, cursor, loEff, hi, desired);
   const duration = r6(end - cursor);
   const rate = r6(Math.min(pickedRate, span / duration)); // short clip → slow down, never run dry
+  done();
   return { item, instance, duration, window, speed: speedRefFor(rate) };
 }
 
@@ -541,6 +793,7 @@ function remapPlacements(
 
   const out: Placement[] = [];
   const instanceCount = new Map<string, number>();
+  ctx.cutProgress = new Map(); // the remap walk counts section cuts fresh
   let cursor = 0;
   for (const task of tasks) {
     if (task.pin) {
@@ -637,6 +890,26 @@ function isOnGrid(grid: BeatGrid, t: number): boolean {
 
 function isDrop(grid: BeatGrid, t: number): boolean {
   return grid.drops.some((d) => Math.abs(d - t) < 1e-6);
+}
+
+/**
+ * P2-M4 / Stage 08: what a slot's start means to the plan — the drop wins,
+ * then a hit placed exactly there, then a downbeat (every beatsPerBar-th
+ * grid point), else plain fill.
+ */
+function beatRoleFor(
+  slot: Slot,
+  grid: BeatGrid,
+  hits: readonly Hit[],
+  drop: number | null,
+): BeatRole {
+  if (drop != null && Math.abs(slot.start - drop) < 1e-3) return "drop";
+  if (hits.some((h) => Math.abs(h.time - slot.start) < 1e-3)) return "hit";
+  if (isOnGrid(grid, slot.start)) {
+    const n = Math.round((slot.start - grid.origin) / grid.beatSec);
+    if (n % config.beats.beatsPerBar === 0) return "accent";
+  }
+  return "fill";
 }
 
 /** How much longer this placement may grow inside its comfortable maximum. */

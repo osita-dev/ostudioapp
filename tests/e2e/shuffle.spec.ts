@@ -3,8 +3,10 @@
  * offers Shuffle, the Keep order / Random order toggle and Lock all / Unlock
  * all; with everything locked, shuffle says so instead of doing nothing
  * (FR-19); one shuffle spends exactly one undo step (the M8 done-when line);
- * and the Style drawer's Cinematic pick lands on the project, so one undo
- * visibly restores Energetic (Flow F).
+ * and the Style drawer's pick lands on the project, so one undo visibly
+ * restores what was there (Flow F). P2-M5: 4 photos resolve Auto to
+ * Slideshow whose Warm flavour starts on Cinematic, so the test picks
+ * Energetic and undoes back to Cinematic.
  *
  * The other half of the done-when — "locked slots never change their clip or
  * trim" — is unit-proven in tests/shuffle.test.ts (Stage 15: 100 shuffles),
@@ -94,27 +96,29 @@ test("one shuffle is one undo step; redo steps forward again", async ({ page }) 
   await expect(redo).toBeDisabled();
 });
 
-test("Flow F: picking Cinematic lands on the project, one undo restores it", async ({ page }) => {
+test("Flow F: picking a style lands on the project, one undo restores it", async ({ page }) => {
   await openEditor(page);
 
   await page.getByTestId("tool-style").click();
   await expect(page.getByTestId("style-drawer")).toBeVisible();
-  await expect(page.getByTestId("style-energetic")).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByTestId("style-cinematic")).toHaveAttribute("aria-pressed", "false");
+  // Auto resolved these photos to Slideshow; its Warm flavour starts on
+  // Cinematic, so that is the selected style the rebuild must start from.
+  await expect(page.getByTestId("style-cinematic")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("style-energetic")).toHaveAttribute("aria-pressed", "false");
 
   // The drawer closes on the pick so the rebuilt edit is watched (Flow F)…
-  await page.getByTestId("style-cinematic").click();
+  await page.getByTestId("style-energetic").click();
   await expect(page.getByTestId("style-drawer")).toBeHidden();
 
   // …and reopening shows the selection on Project.style itself (Stage 10).
   await page.getByTestId("tool-style").click();
-  await expect(page.getByTestId("style-cinematic")).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByTestId("style-energetic")).toHaveAttribute("aria-pressed", "false");
-  await page.getByRole("button", { name: "Close style" }).click();
-
-  // One undo brings the whole project back: the drawer reads Energetic again.
-  await page.getByTestId("undo").click();
-  await page.getByTestId("tool-style").click();
   await expect(page.getByTestId("style-energetic")).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByTestId("style-cinematic")).toHaveAttribute("aria-pressed", "false");
+  await page.getByRole("button", { name: "Close style" }).click();
+
+  // One undo brings the whole project back: the drawer reads Cinematic again.
+  await page.getByTestId("undo").click();
+  await page.getByTestId("tool-style").click();
+  await expect(page.getByTestId("style-cinematic")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("style-energetic")).toHaveAttribute("aria-pressed", "false");
 });

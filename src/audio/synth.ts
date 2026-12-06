@@ -26,6 +26,13 @@ const SOUND: Record<string, { seconds: number; seed: number; synth: (n: number, 
   "hit.wav": { seconds: 0.25, seed: 0x4177, synth: hit },
   "riser.wav": { seconds: 0.9, seed: 0x215e, synth: riser },
   "impact.wav": { seconds: 0.7, seed: 0x13a9, synth: impact },
+  // P2-M3 (addendum M15): the five accent sounds for the hit system —
+  // modern, bright and short, no retro character anywhere in them.
+  "shutter.wav": { seconds: 0.08, seed: 0x7a11, synth: shutter },
+  "click.wav": { seconds: 0.05, seed: 0x3c1c, synth: click },
+  "pop.wav": { seconds: 0.15, seed: 0x90b2, synth: pop },
+  "swell.wav": { seconds: 0.8, seed: 0x2f6d, synth: swell },
+  "sting.wav": { seconds: 0.6, seed: 0x4e55, synth: sting },
 };
 
 /** Every sound file the styles may reference (tests assert styles ⊆ this). */
@@ -45,12 +52,20 @@ export function sfxSeconds(file: string): number {
  * Render one effect as mono PCM in [-1, 1]. Returns null for unknown ids
  * (a style may reference a file a later milestone ships — the caller just
  * places nothing rather than failing an export).
+ *
+ * P2-M3 `variant`: a seeded spin of the same effect (0 = the base render).
+ * The variant only shifts the noise seed and a small per-variant pitch
+ * wobble, so the shape stays recognisable while repeats differ — Stage 03
+ * "shuffle … sound variants", and "never the same twice". Deterministic:
+ * file + sampleRate + variant always yields identical bytes, which is what
+ * keeps preview and export sounding the same.
  */
-export function synthSfx(file: string, sampleRate: number): Float32Array<ArrayBuffer> | null {
+export function synthSfx(file: string, sampleRate: number, variant = 0): Float32Array<ArrayBuffer> | null {
   const spec = SOUND[file];
   if (!spec || sampleRate <= 0) return null;
   const n = Math.max(1, Math.ceil(spec.seconds * sampleRate));
-  const rand = mulberry32(spec.seed);
+  const seed = (spec.seed + variant * 0x6d2b79f5) >>> 0;
+  const rand = mulberry32(seed);
   return spec.synth(n, sampleRate, rand);
 }
 
@@ -191,6 +206,112 @@ function impact(n: number, sampleRate: number, rand: () => number): Float32Array
     const noiseHit = (thump[i] as number) * Math.exp(-t / 0.06) * 2;
     const tail = i > n - Math.ceil(0.02 * sampleRate) ? 1 - (i - (n - Math.ceil(0.02 * sampleRate))) / Math.ceil(0.02 * sampleRate) : 1;
     out[i] = (body + noiseHit) * tail;
+  }
+  return normalise(out);
+}
+
+/**
+ * P2-M3 accent sounds (addendum M15). All five are built from the same
+ * vocabulary as the module above — seeded noise, one-pole filters, phase
+ * accumulators and exponential envelopes — so they are as deterministic
+ * as the Phase 1 set and read the same way in tests.
+ */
+
+/** Shutter: two crisp curtain clicks 28 ms apart with a soft body knock. */
+function shutter(n: number, sampleRate: number, rand: () => number): Float32Array<ArrayBuffer> {
+  const src = noise(n, rand);
+  const gap = Math.floor(0.028 * sampleRate);
+  const out = new Float32Array(n);
+  let phase = 0;
+  let prev = 0;
+  for (let i = 0; i < n; i += 1) {
+    const t = i / sampleRate;
+    // Differentiated noise = high-pass: bright mechanical edges.
+    const hp = (src[i] as number) - prev;
+    prev = src[i] as number;
+    const first = Math.exp(-t / 0.004);
+    const second = i >= gap ? Math.exp(-((t - gap / sampleRate) / 0.006)) : 0;
+    // A small low body under the first click so it lands, not ticks.
+    const freq = 140 + 90 * Math.exp(-t / 0.01);
+    phase += (2 * Math.PI * freq) / sampleRate;
+    const body = Math.sin(phase) * Math.exp(-t / 0.02) * 0.5;
+    out[i] = hp * (first + 0.7 * second) + body;
+  }
+  return normalise(out);
+}
+
+/** Click: one bright transient — a high-passed snap over a 2.2 kHz blip. */
+function click(n: number, sampleRate: number, rand: () => number): Float32Array<ArrayBuffer> {
+  const src = noise(n, rand);
+  const out = new Float32Array(n);
+  let phase = 0;
+  let prev = 0;
+  for (let i = 0; i < n; i += 1) {
+    const t = i / sampleRate;
+    const hp = (src[i] as number) - prev;
+    prev = src[i] as number;
+    phase += (2 * Math.PI * 2200) / sampleRate;
+    out[i] = hp * Math.exp(-t / 0.005) * 0.9 + Math.sin(phase) * Math.exp(-t / 0.012) * 0.45;
+  }
+  return normalise(out);
+}
+
+/** Pop: a rounded pitched blip that drops 900 → 320 Hz (text pops, taps). */
+function pop(n: number, sampleRate: number, rand: () => number): Float32Array<ArrayBuffer> {
+  const src = noise(n, rand);
+  // Per-variant wobble: one seeded draw shifts the whole pitch slightly.
+  const tilt = 1 + (rand() - 0.5) * 0.08;
+  const out = new Float32Array(n);
+  const attack = Math.max(1, Math.ceil(0.006 * sampleRate));
+  const burst = Math.max(1, Math.ceil(0.002 * sampleRate));
+  let phase = 0;
+  for (let i = 0; i < n; i += 1) {
+    const t = i / sampleRate;
+    const freq = (320 + 580 * Math.exp(-t / 0.04)) * tilt;
+    phase += (2 * Math.PI * freq) / sampleRate;
+    const env = Math.min(i / attack, 1) * Math.exp(-t / 0.05);
+    const tick = i < burst ? (src[i] as number) * 0.3 * Math.exp(-t / 0.002) : 0;
+    out[i] = Math.sin(phase) * env + tick;
+  }
+  return normalise(out);
+}
+
+/** Swell: filtered noise rising into a hard cut — the suck before a hit. */
+function swell(n: number, sampleRate: number, rand: () => number): Float32Array<ArrayBuffer> {
+  const src = noise(n, rand);
+  const swept = sweepLowpass(src, sampleRate, (i) => {
+    const x = n <= 1 ? 1 : i / (n - 1);
+    return 700 + 2400 * x * x;
+  });
+  const out = new Float32Array(n);
+  const cut = Math.ceil(0.01 * sampleRate);
+  for (let i = 0; i < n; i += 1) {
+    const x = n <= 1 ? 1 : i / (n - 1);
+    const env = Math.pow(x, 2.5); // grows into the end
+    const tail = i > n - cut ? Math.max(0, (n - i) / cut) : 1; // cut clean
+    out[i] = (swept[i] as number) * 1.5 * env * tail;
+  }
+  return normalise(out);
+}
+
+/** Sting: a short open stab (root + fifth + octave) with a transient front. */
+function sting(n: number, sampleRate: number, rand: () => number): Float32Array<ArrayBuffer> {
+  const tick = noise(Math.max(1, Math.ceil(0.006 * sampleRate)), rand);
+  // Per-variant detune: one seeded draw nudges the whole chord.
+  const tilt = 1 + (rand() - 0.5) * 0.05;
+  const out = new Float32Array(n);
+  let p1 = 0;
+  let p2 = 0;
+  let p3 = 0;
+  for (let i = 0; i < n; i += 1) {
+    const t = i / sampleRate;
+    const env = Math.min(t / 0.004, 1) * Math.exp(-t / 0.18);
+    p1 += (2 * Math.PI * 196 * tilt) / sampleRate;
+    p2 += (2 * Math.PI * 294 * tilt) / sampleRate;
+    p3 += (2 * Math.PI * 392 * tilt) / sampleRate;
+    const body = Math.sin(p1) * 0.5 + Math.sin(p2) * 0.35 + Math.sin(p3) * 0.25;
+    const front = i < tick.length ? (tick[i] as number) * 0.3 * Math.exp(-t / 0.004) : 0;
+    out[i] = body * env + front;
   }
   return normalise(out);
 }

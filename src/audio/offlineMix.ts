@@ -6,7 +6,7 @@
  *
  * M10: every gain and every schedule comes from audio/mix.ts, the same
  * pure module the preview graph runs on (balanceGains / duckSpansFor /
- * scheduleDuck / sfxEvents), so preview and export sound the same
+ * scheduleDuck / compileSfx), so preview and export sound the same
  * (Stage 13 M10 done-when). The preview's active-clip rule — only the slot
  * on screen carries original sound, the outgoing half of a fade is muted —
  * is mirrored here (an outgoing clip stops at the next slot's start), so
@@ -15,8 +15,9 @@
  * sound effects, or no source with a sound track).
  */
 import { config } from "@/config";
-import { balanceGains, duckSpansFor, scheduleDuck, sfxEvents } from "@/audio/mix";
+import { balanceGains, duckSpansFor, scheduleDuck } from "@/audio/mix";
 import { synthSfx } from "@/audio/synth";
+import { compileSfx, sfxVariant } from "@/engine/sfx";
 import type { MediaAnalysis, Project, Slot } from "@/engine/types";
 import { resolveSpeed } from "@/presets/registry";
 import type { PoolItem } from "@/render/mediaPool";
@@ -46,7 +47,9 @@ export async function mixOffline(
 
   const { original, music } = balanceGains(project.mix);
   const spans = duckSpansFor(project, extras?.analyses);
-  const effects = sfxEvents(project);
+  // P2-M3 (P5): the one compiled timeline — transitions and hit accents —
+  // through the same compileSfx + sfxVariant the preview schedules.
+  const effects = compileSfx(project);
   const wantsMusic = project.music !== undefined && (extras?.musicPath ?? null) !== null;
   const sampleRate = config.export.audioSampleRate;
 
@@ -118,16 +121,18 @@ export async function mixOffline(
     }
   }
 
-  // ---- Transition sound effects (FR-23: at the transition time) ---------
+  // ---- The compiled sfx timeline (FR-23 + hit accents, P2-M3) ----------
   for (const event of effects) {
     if (event.time >= duration) continue; // past the cut: nothing to play into
-    const pcm = synthSfx(event.file, sampleRate);
+    if (event.gain <= 0) continue;
+    const variant = sfxVariant(event);
+    const pcm = synthSfx(event.sfxId, sampleRate, variant);
     if (!pcm) continue;
     const buffer = context.createBuffer(1, pcm.length, sampleRate);
     buffer.copyToChannel(pcm, 0);
     const source = context.createBufferSource();
     const gain = context.createGain();
-    gain.gain.value = config.sound.sfxGain;
+    gain.gain.value = config.sound.sfxGain * event.gain;
     source.buffer = buffer;
     source.connect(gain).connect(context.destination);
     source.start(event.time);
