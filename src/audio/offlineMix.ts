@@ -15,7 +15,7 @@
  * sound effects, or no source with a sound track).
  */
 import { config } from "@/config";
-import { balanceGains, duckSpansFor, scheduleDuck } from "@/audio/mix";
+import { balanceGains, duckSpansFor, sfxMasterGain, scheduleDuck } from "@/audio/mix";
 import { synthSfx } from "@/audio/synth";
 import { compileSfx, sfxVariant } from "@/engine/sfx";
 import type { MediaAnalysis, Project, Slot } from "@/engine/types";
@@ -130,21 +130,26 @@ export async function mixOffline(
   }
 
   // ---- The compiled sfx timeline (FR-23 + hit accents, P2-M3) ----------
-  for (const event of effects) {
-    if (event.time >= duration) continue; // past the cut: nothing to play into
-    if (event.gain <= 0) continue;
-    const variant = sfxVariant(event);
-    const pcm = synthSfx(event.sfxId, sampleRate, variant);
-    if (!pcm) continue;
-    const buffer = context.createBuffer(1, pcm.length, sampleRate);
-    buffer.copyToChannel(pcm, 0);
-    const source = context.createBufferSource();
-    const gain = context.createGain();
-    gain.gain.value = config.sound.sfxGain * event.gain;
-    source.buffer = buffer;
-    source.connect(gain).connect(context.destination);
-    source.start(event.time);
-    scheduled += 1;
+  // P2-M10: the Sound drawer's switch and volume gate the export exactly
+  // as they gate the preview — the same audio/mix.ts master for both paths.
+  const sfxMaster = sfxMasterGain(project.mix);
+  if (sfxMaster > 0) {
+    for (const event of effects) {
+      if (event.time >= duration) continue; // past the cut: nothing to play into
+      if (event.gain <= 0) continue;
+      const variant = sfxVariant(event);
+      const pcm = synthSfx(event.sfxId, sampleRate, variant);
+      if (!pcm) continue;
+      const buffer = context.createBuffer(1, pcm.length, sampleRate);
+      buffer.copyToChannel(pcm, 0);
+      const source = context.createBufferSource();
+      const gain = context.createGain();
+      gain.gain.value = sfxMaster * event.gain;
+      source.buffer = buffer;
+      source.connect(gain).connect(context.destination);
+      source.start(event.time);
+      scheduled += 1;
+    }
   }
 
   if (scheduled === 0) return null;

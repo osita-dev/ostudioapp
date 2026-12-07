@@ -203,6 +203,11 @@ const MusicDrawer = ({ onClose }: { onClose: () => void }) => {
 
         {!busy && !track && (
           <div className="flex flex-col items-center gap-3 py-7">
+            {/* P2-M10 (Stage 06): the music microcopy — the reason to add
+                a track is beat-synced cuts (always shown when no track). */}
+            <p data-testid="music-microcopy" className="text-center text-xs text-primary">
+              Add music for beat-synced cuts
+            </p>
             <button
               data-testid="music-add"
               onClick={() => fileRef.current?.click()}

@@ -21,6 +21,7 @@ import {
   FileText,
   Frame,
   Gauge,
+  ListVideo,
   Maximize,
   Music as MusicIcon,
   Palette,
@@ -32,6 +33,7 @@ import {
   Type,
   Undo2,
   Volume2,
+  Zap,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { loadSoundExtras, useAppStore } from "@/store/appStore";
@@ -41,6 +43,7 @@ import ExportSheet from "@/ui/components/ExportSheet";
 import CanvasDrawer from "@/ui/components/CanvasDrawer";
 import DetailsDrawer from "@/ui/components/DetailsDrawer";
 import EffectsDrawer from "@/ui/components/EffectsDrawer";
+import EnergyDrawer from "@/ui/components/EnergyDrawer";
 import MusicDrawer from "@/ui/components/MusicDrawer";
 import ShuffleDrawer from "@/ui/components/ShuffleDrawer";
 import SlotPanel from "@/ui/components/SlotPanel";
@@ -49,10 +52,17 @@ import SpeedDrawer from "@/ui/components/SpeedDrawer";
 import StyleDrawer from "@/ui/components/StyleDrawer";
 import TextDrawer from "@/ui/components/TextDrawer";
 import Timeline from "@/ui/components/Timeline";
+import TypeDrawer from "@/ui/components/TypeDrawer";
 import { useMediaInfo } from "@/ui/hooks/useMediaInfo";
 
-/** Stage 06 tool row: each tool opens a bottom drawer (P2-M9 adds Details). */
+/**
+ * Stage 06 tool row: each tool opens a bottom drawer. P2-M9 added Details;
+ * P2-M10 (Stage 06 "add Type and Energy") makes eleven — Type leads (the
+ * recipe the edit is planned from), Energy right behind it.
+ */
 const TOOLS = [
+  { id: "type", label: "Type", icon: ListVideo },
+  { id: "energy", label: "Energy", icon: Zap },
   { id: "style", label: "Style", icon: Palette },
   { id: "shuffle", label: "Shuffle", icon: Shuffle },
   { id: "music", label: "Music", icon: MusicIcon },
@@ -96,6 +106,9 @@ const EditorScreen = () => {
   const [styleOpen, setStyleOpen] = useState(false);
   const [shuffleOpen, setShuffleOpen] = useState(false);
   const [soundOpen, setSoundOpen] = useState(false);
+  // P2-M10: the Type and Energy drawers (Stage 06 "add Type and Energy").
+  const [typeOpen, setTypeOpen] = useState(false);
+  const [energyOpen, setEnergyOpen] = useState(false);
   // M12: the last four tool drawers.
   const [textOpen, setTextOpen] = useState(false);
   const [canvasOpen, setCanvasOpen] = useState(false);
@@ -143,7 +156,13 @@ const EditorScreen = () => {
   // Music (M5) auditions the track itself; every other tool opens its
   // drawer on a paused preview (M8/M10/M12) — nothing moves behind them.
   const openTool = (id: string, label: string) => {
-    if (id === "music") {
+    if (id === "type") {
+      pause();
+      setTypeOpen(true);
+    } else if (id === "energy") {
+      pause();
+      setEnergyOpen(true);
+    } else if (id === "music") {
       pause();
       setMusicOpen(true);
     } else if (id === "style") {
@@ -330,11 +349,13 @@ const EditorScreen = () => {
             <SlotPanel index={selected} info={info} onClose={() => setSelected(null)} />
           )}
 
-          {/* Tool row (Stage 06): Music is live (M5); Style and Shuffle joined
-              in M8; Details (P2-M9) makes nine buttons — grid-cols follows. */}
+          {/* Tool row (Stage 06): Music is live (M5); Style and Shuffle
+              joined in M8, Details in P2-M9, Type and Energy in P2-M10 —
+              eleven buttons, so the grid lays out two rows of six under
+              lg and one row of eleven above it (flagged layout call). */}
           <div
             data-testid="tool-row"
-            className="grid grid-cols-9 gap-1 px-2 pb-1"
+            className="grid grid-cols-6 gap-1 px-2 pb-1 lg:grid-cols-11"
           >
             {TOOLS.map(({ id, label, icon: Icon }) => (
               <button
@@ -358,6 +379,8 @@ const EditorScreen = () => {
       {styleOpen && <StyleDrawer onClose={() => setStyleOpen(false)} />}
       {shuffleOpen && <ShuffleDrawer onClose={() => setShuffleOpen(false)} />}
       {soundOpen && <SoundDrawer onClose={() => setSoundOpen(false)} />}
+      {typeOpen && <TypeDrawer onClose={() => setTypeOpen(false)} />}
+      {energyOpen && <EnergyDrawer onClose={() => setEnergyOpen(false)} />}
       {detailsOpen && <DetailsDrawer onClose={() => setDetailsOpen(false)} />}
       {textOpen && <TextDrawer onClose={() => setTextOpen(false)} />}
       {canvasOpen && <CanvasDrawer onClose={() => setCanvasOpen(false)} />}

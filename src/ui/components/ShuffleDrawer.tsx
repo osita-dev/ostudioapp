@@ -8,9 +8,14 @@
  * shuffle; per-slot lock toggles join the timeline with M9, so the count
  * line and Lock all are how locks surface here. Everything lives in
  * appStore (Stage 10: UI → store).
+ *
+ * P2-M10 (Stage 06): the note under the Shuffle button — a shuffle never
+ * changes the type, so it always keeps the recipe style the edit is
+ * planned from ("Shuffle keeps the … style").
  */
 import { Lock, LockOpen, Shuffle as ShuffleIcon, X } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import { getRecipe } from "@/engine/recipes";
 import { useAppStore } from "@/store/appStore";
 import { Button } from "@/ui/components/button";
 
@@ -25,6 +30,9 @@ const ShuffleDrawer = ({ onClose }: { onClose: () => void }) => {
   const total = project.slots.length;
   const lockedCount = project.slots.filter((slot) => slot.locked).length;
   const allLocked = total > 0 && lockedCount === total;
+  // P2-M10: the recipe style this edit is planned from (Phase 1 builds
+  // resolve nothing → no note).
+  const recipe = project.resolved ? getRecipe(project.resolved.recipeId) : null;
 
   const runShuffle = () => {
     if (!shuffle()) {
@@ -89,6 +97,12 @@ const ShuffleDrawer = ({ onClose }: { onClose: () => void }) => {
           <ShuffleIcon className="h-5 w-5" />
           Shuffle
         </Button>
+
+        {recipe && (
+          <p data-testid="shuffle-note" className="mt-2 text-center text-xs text-white/50">
+            Shuffle keeps the {recipe.label} style
+          </p>
+        )}
 
         <div className="mt-3 flex gap-2 pb-2">
           <button

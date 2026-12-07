@@ -105,7 +105,14 @@ const PickerScreen = () => {
       {lengthSheet && <LengthSheet />}
       {busy ? (
         <div
-          className="flex flex-1 flex-col items-center justify-center gap-4 px-6"
+          className={`flex flex-1 flex-col items-center justify-center gap-4 px-6 ${
+            // With the length sheet open over the analysis (M6 Flow A), the
+            // block centers in the space ABOVE the sheet — the sheet is
+            // bottom-anchored and taller since P2-M10 added Energy, so a
+            // centered Cancel would otherwise hide underneath it (M4 keeps
+            // Cancel clickable; the dim alone is not enough).
+            lengthSheet ? "pb-[50vh]" : ""
+          }`}
           data-testid={analyzing ? "analysis-progress" : "import-progress"}
         >
           <Progress value={percent} className="w-full max-w-sm" />

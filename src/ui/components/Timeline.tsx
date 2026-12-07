@@ -22,7 +22,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Lock, LockOpen, Plus } from "lucide-react";
 import { config } from "@/config";
 import { trimAfterDrag, type TrimValues } from "@/engine/slotEdit";
-import type { Slot } from "@/engine/types";
+import type { Section, SectionRole, Slot } from "@/engine/types";
 import { useToast } from "@/hooks/use-toast";
 import { useAppStore } from "@/store/appStore";
 import { usePlayerStore } from "@/store/playerStore";
@@ -33,6 +33,24 @@ function formatMark(seconds: number): string {
   const safe = Math.max(0, Math.floor(seconds));
   return `${Math.floor(safe / 60)}:${String(safe % 60).padStart(2, "0")}`;
 }
+
+/**
+ * P2-M10 (Stage 06 "Timeline: thin section markers over the slots"): the
+ * arc planner's roles under the stage's names — Hook, Build, Peak, Breathe,
+ * Body, Outro. Stored sections carry the role only (recipe labels stay on
+ * the recipe), so the marker names come from this map. Phase 1 builds carry
+ * no sections and show no markers.
+ */
+const SECTION_LABELS: Record<SectionRole, string> = {
+  hook: "Hook",
+  build: "Build",
+  peak: "Peak",
+  breathe: "Breathe",
+  body: "Body",
+  outro: "Outro",
+};
+
+const NO_SECTIONS: Section[] = [];
 
 /** One reorder gesture's live state (one slot at a time). */
 interface DragState {
@@ -75,6 +93,7 @@ const Timeline = ({ selected, onSelect, info }: TimelineProps) => {
   const toggleSlotLock = useAppStore((s) => s.toggleSlotLock);
 
   const slots = project?.slots ?? EMPTY;
+  const sections = project?.sections ?? NO_SECTIONS;
   const px = config.timeline.pxPerSecond;
 
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -533,6 +552,31 @@ const Timeline = ({ selected, onSelect, info }: TimelineProps) => {
                   </div>
                 )}
               </div>
+
+              {/* P2-M10 (Stage 06): thin section markers over the slots —
+                  one line per planned section, labelled by role. The layer
+                  is pointer-events-none, so taps, locks and trims under it
+                  keep working; the playhead (z-30) still crosses above. */}
+              {sections.length > 0 && (
+                <div
+                  data-testid="section-markers"
+                  className="pointer-events-none absolute left-0 right-0 top-0 z-20 h-14"
+                >
+                  {sections.map((section) => (
+                    <div
+                      key={`${section.role}-${section.start}`}
+                      data-testid={`section-marker-${section.role}`}
+                      className="absolute top-0 bottom-0 w-px"
+                      style={{ left: section.start * px }}
+                    >
+                      <span className="absolute inset-y-0 left-0 w-px bg-white/40" />
+                      <span className="absolute bottom-0.5 left-1 whitespace-nowrap text-[9px] font-medium uppercase tracking-wide text-white/70">
+                        {SECTION_LABELS[section.role]}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
 
               {/* The ruler under the strip (reference 023140). */}
               <div className="relative h-4 border-t border-white/10 bg-black/30">

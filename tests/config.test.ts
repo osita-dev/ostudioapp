@@ -155,7 +155,14 @@ describe("config: values from the brief", () => {
   it("sound: 0.5 balance on attach, sfx at 0.8, 25 peaks/sec, 24 px row (M10, Stage 07/08)", () => {
     expect(config.sound).toEqual({
       balanceWithMusic: 0.5,
-      defaults: { ducking: false, balance: 0, muteOriginal: false },
+      // P2-M10: the Sound drawer's effects switch + volume join the defaults.
+      defaults: {
+        ducking: false,
+        balance: 0,
+        muteOriginal: false,
+        sfxEnabled: true,
+        sfxVolume: 1,
+      },
       sfxGain: 0.8,
       sfxVariants: 4, // P2-M3: seeded variants per synthesised sound
       peaksPerSec: 25,
@@ -166,6 +173,9 @@ describe("config: values from the brief", () => {
     expect(config.sound.defaults.ducking).toBe(false);
     expect(config.sound.defaults.balance).toBe(0);
     expect(config.sound.defaults.muteOriginal).toBe(false);
+    // P2-M10: effects play by default, full volume (flagged owner call).
+    expect(config.sound.defaults.sfxEnabled).toBe(true);
+    expect(config.sound.defaults.sfxVolume).toBe(1);
     // The waveform rides the same bucket grid the beat curve uses (Stage 08).
     expect(config.sound.peaksPerSec).toBe(config.beats.curvePointsPerSec);
     expect(config.sound.sfxGain).toBeGreaterThan(0);

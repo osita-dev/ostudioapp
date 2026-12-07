@@ -7,17 +7,21 @@
  * Flow B/C); Build applies the choice and the batch continues. P2-M5 adds
  * the minimal Video Type row (ER-1): Auto first and selected plus one chip
  * per recipe with a one-line description of the pick — store state, so
- * confirmLength's signature never changed. No reference screenshot exists
+ * confirmLength's signature never changed. P2-M10 adds the Energy slider
+ * below it (Stage 06: Calm to Hype, starting at the selected recipe's
+ * default, optional — ignore it and Build). No reference screenshot exists
  * for this screen, so it follows the brief's spec with our established
  * dark-sheet look (Stage 06); all rules live in the pure engine modules
  * (fitting, recipes), all state in appStore (Stage 10).
  */
 import { useMemo, useState } from "react";
 import { Check, ChevronDown, ChevronUp } from "lucide-react";
+import { config } from "@/config";
 import { applyChoice, lengthOptions, type LengthOption } from "@/engine/fitting";
 import { listRecipes, type Recipe } from "@/engine/recipes";
 import { useAppStore } from "@/store/appStore";
 import { Button } from "@/ui/components/button";
+import { Slider } from "@/ui/components/slider";
 
 /**
  * One dropdown row: enabled options pick their length; greyed ones (FR-5)
@@ -55,6 +59,8 @@ const LengthSheet = () => {
   const confirmLength = useAppStore((s) => s.confirmLength);
   const videoType = useAppStore((s) => s.videoType);
   const setVideoType = useAppStore((s) => s.setVideoType);
+  const energy = useAppStore((s) => s.energy);
+  const setEnergy = useAppStore((s) => s.setEnergy);
 
   const options = useMemo(() => (sheet ? lengthOptions(sheet.items) : []), [sheet]);
   const recipes = useMemo(() => listRecipes(), []);
@@ -65,6 +71,10 @@ const LengthSheet = () => {
   if (!sheet) return null;
   const selected = options.find((option) => option.id === selectedId) ?? options[0];
   const activeRecipe: Recipe | null = recipes.find((row) => row.id === videoType) ?? null;
+  // P2-M10: untouched = the selected recipe's default. Auto cannot know
+  // its pick before Build, so it shows the neutral config default (the
+  // built project still takes the picked recipe's own default).
+  const energyValue = energy ?? activeRecipe?.defaultEnergy ?? config.recipes.defaultEnergy;
   const chips = [
     { id: "auto", label: "Auto" },
     ...recipes.map((row) => ({ id: row.id, label: row.label })),
@@ -201,6 +211,31 @@ const LengthSheet = () => {
               ? activeRecipe.description
               : "Auto picks a type from your footage and music."}
           </p>
+        </div>
+
+        {/* P2-M10 (Stage 06): Energy — Calm to Hype, starting at the
+            selected recipe's default. Optional: ignore it and Build. No
+            undo pre-build (the sheet's state is not history), so a drag
+            writes the store value directly. */}
+        <div className="mt-4">
+          <div className="flex items-baseline justify-between">
+            <h3 className="text-sm font-semibold">Energy</h3>
+            <p className="text-xs text-white/50">Optional</p>
+          </div>
+          <Slider
+            data-testid="energy-slider"
+            aria-label="Energy"
+            className="mt-3"
+            min={0}
+            max={100}
+            step={1}
+            value={[energyValue]}
+            onValueChange={(values) => setEnergy(values[0] ?? 0)}
+          />
+          <div className="mt-1 flex justify-between text-xs text-white/50">
+            <span data-testid="energy-low">Calm</span>
+            <span data-testid="energy-high">Hype</span>
+          </div>
         </div>
 
         <Button

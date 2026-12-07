@@ -174,6 +174,13 @@ interface AppState {
    * (the hint picker) or a recipe id. Pre-build state, no undo needed.
    */
   videoType: string;
+  /**
+   * P2-M10 (Stage 06): the length sheet's Energy slider — null = follow the
+   * selected recipe's default (the slider shows that default), a drag
+   * stores the number. Pre-build state, no undo needed; the editor reads
+   * Project.energy instead, so undo stays consistent.
+   */
+  energy: number | null;
   /** M7: non-null while the Building screen runs (Flow A step 5). */
   building: BuildingProgress | null;
   /** M7: what the active project was built from — Flow G re-snaps against it. */
@@ -204,8 +211,20 @@ interface AppState {
   openLengthSheet(items: FittingItem[]): Promise<LengthChoice>;
   /** M6: Build — closes the sheet and hands the choice to the waiting import batch. */
   confirmLength(choice: LengthChoice): void;
-  /** P2-M5 (ER-1): tap a Video Type chip — pre-build state, so no undo step. */
-  setVideoType(id: string): void;
+  /**
+   * P2-M5 (ER-1): tap a Video Type chip — pre-build state, so no undo step.
+   * P2-M10 (Stage 06 "Editor tool row: add Type"): the same action in the
+   * editor re-plans the unlocked slots with the new recipe (and optional
+   * flavor) — one action, one history entry. Picking what is already set
+   * spends no step (M8 rule).
+   */
+  setVideoType(id: string, flavorId?: string): void;
+  /**
+   * P2-M10 (Stage 06): the Energy slider — pre-build state (null = the
+   * recipe's default); in the editor it rebuilds the unlocked slots with
+   * the new Energy, one undo step.
+   */
+  setEnergy(value: number | null): void;
   /**
    * M8 Flow D (FR-15/16/19): re-run the engine with a new seed for the
    * unlocked slots. Returns false without a history entry when every slot is
@@ -660,6 +679,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   musicFraction: 0,
   lengthSheet: null,
   videoType: "auto", // P2-M5: Auto first and selected (ER-1)
+  energy: null, // P2-M10: untouched = the selected recipe's default
   building: null,
   buildInputs: null,
   history: [],
@@ -727,8 +747,9 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     // P2-M5: a new batch starts on Auto (ER-1 "Auto first and selected");
     // the cancel loop below re-opens the sheet without re-entering here, so
-    // a choice made for this batch survives a cancelled build.
-    set({ importing: null, videoType: "auto" });
+    // a choice made for this batch survives a cancelled build. P2-M10: a
+    // fresh batch also drops any Energy the last one dragged.
+    set({ importing: null, videoType: "auto", energy: null });
 
     // M6, Flow A step 4 + FR-10: the length sheet opens while the analysis
     // phase runs behind it — the batch continues only when the user has
@@ -870,6 +891,9 @@ export const useAppStore = create<AppState>((set, get) => ({
         // P2-M5: with no footage the picker resolves nothing (Flow J keeps
         // the empty build recipe-less), but the setting rides along.
         recipeId: get().videoType,
+        // P2-M10: the sheet's Energy rides too — undefined = the recipe's
+        // own default (buildProject's rule).
+        energy: get().energy ?? undefined,
       };
       project = buildProject(builtInputs);
     } else {
@@ -885,6 +909,9 @@ export const useAppStore = create<AppState>((set, get) => ({
           // P2-M5 (ER-1): the Video Type the sheet's chips hold — read per
           // attempt so the cancel loop's re-pick builds with the new chip.
           recipeId: get().videoType,
+          // P2-M10: the sheet's Energy — read per attempt like the chip;
+          // null rides as undefined so the recipe's default applies.
+          energy: get().energy ?? undefined,
         };
         project = await runBuild(inputs);
         if (project) {
@@ -1044,7 +1071,66 @@ export const useAppStore = create<AppState>((set, get) => ({
     resolve?.(choice);
   },
 
-  setVideoType: (id) => set({ videoType: id }),
+  setVideoType: (id, flavorId) => {
+    const { activeProject, buildInputs, beatMap } = get();
+    // The length sheet's chip: pre-build state, no history (P2-M5).
+    if (!activeProject || !buildInputs) {
+      set({ videoType: id });
+      return;
+    }
+    set({ videoType: id });
+    // P2-M10 Stage 06: in the editor the same pick re-plans the unlocked
+    // slots — one action, one undo step, on the seams setStyle/shuffle use
+    // (locks and keepOrder ride along; the seed is NOT re-rolled, so the
+    // recipe alone is the change). Picking what is set spends no step.
+    const nextFlavor =
+      flavorId ?? (id === activeProject.recipeId ? activeProject.flavorId : "");
+    if (activeProject.recipeId === id && activeProject.flavorId === nextFlavor) return;
+    // A flavor pick carries its base style: the recipe setup derives it too,
+    // but an explicit Style-drawer pick would otherwise mask the flavor.
+    const recipe = getRecipe(id === "auto" ? activeProject.resolved?.recipeId ?? "" : id);
+    const flavor = flavorId ? recipe?.flavors.find((row) => row.id === flavorId) ?? null : null;
+    const styleId = flavor ? flavor.baseStyleId ?? buildInputs.styleId : buildInputs.styleId;
+    const rebuilt = buildProject({
+      ...buildInputs,
+      recipeId: id,
+      flavorId: nextFlavor,
+      styleId,
+      beatMap,
+      locks: locksFrom(activeProject),
+      keepOrder: activeProject.keepOrder,
+    });
+    set((state) => ({
+      ...withHistory(state),
+      activeProject: carryOver(rebuilt, activeProject),
+      buildInputs: { ...buildInputs, recipeId: id, flavorId: nextFlavor, styleId },
+    }));
+  },
+
+  setEnergy: (value) => {
+    const { activeProject, buildInputs, beatMap } = get();
+    // The sheet's slider: pre-build state, no history (P2-M10).
+    if (!activeProject || !buildInputs || value === null) {
+      set({ energy: value });
+      return;
+    }
+    set({ energy: value });
+    // In the editor one commit rebuilds the unlocked slots — one undo step
+    // (the setStyle seam); the seed is kept, only Energy changes.
+    if (activeProject.energy === value) return;
+    const rebuilt = buildProject({
+      ...buildInputs,
+      energy: value,
+      beatMap,
+      locks: locksFrom(activeProject),
+      keepOrder: activeProject.keepOrder,
+    });
+    set((state) => ({
+      ...withHistory(state),
+      activeProject: carryOver(rebuilt, activeProject),
+      buildInputs: { ...buildInputs, energy: value },
+    }));
+  },
 
   shuffle: () => {
     const { activeProject, buildInputs, beatMap } = get();
@@ -1181,12 +1267,21 @@ export const useAppStore = create<AppState>((set, get) => ({
           ? current.balance
           : Math.min(1, Math.max(0, patch.balance)),
       muteOriginal: patch.muteOriginal ?? current.muteOriginal,
+      // P2-M10 (Stage 06): the Sound effects switch and volume (0..1,
+      // clamped like balance — the drawer shows it as a percent).
+      sfxEnabled: patch.sfxEnabled ?? current.sfxEnabled,
+      sfxVolume:
+        patch.sfxVolume === undefined
+          ? current.sfxVolume
+          : Math.min(1, Math.max(0, patch.sfxVolume)),
     };
     // Picking the state that is already set spends no undo step (M8 rule).
     if (
       mix.ducking === current.ducking &&
       mix.balance === current.balance &&
-      mix.muteOriginal === current.muteOriginal
+      mix.muteOriginal === current.muteOriginal &&
+      mix.sfxEnabled === current.sfxEnabled &&
+      mix.sfxVolume === current.sfxVolume
     )
       return;
     set((state) => ({ ...withHistory(state), activeProject: { ...activeProject, mix } }));

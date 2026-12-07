@@ -6,7 +6,7 @@
  * a Project, so the done-when is provable without a browser.
  */
 import { describe, expect, it } from "vitest";
-import { balanceGains, duckSpansFor, scheduleDuck, speechSpans } from "@/audio/mix";
+import { balanceGains, duckSpansFor, sfxMasterGain, scheduleDuck, speechSpans } from "@/audio/mix";
 import { SFX_FILES, isSfxFile } from "@/audio/synth";
 import { config } from "@/config";
 import { compileSfx, sfxVariant } from "@/engine/sfx";
@@ -14,7 +14,8 @@ import { getStyle, listStyles } from "@/engine/styles";
 import type { Hit, MediaAnalysis, MixSettings, Project, Slot } from "@/engine/types";
 
 function makeMix(over: Partial<MixSettings> = {}): MixSettings {
-  return { ducking: false, balance: 0, muteOriginal: false, ...over };
+  // P2-M10: sfxEnabled/sfxVolume join MixSettings; tests that care override.
+  return { ducking: false, balance: 0, muteOriginal: false, sfxEnabled: true, sfxVolume: 1, ...over };
 }
 
 function makeSlot(over: Partial<Slot> = {}): Slot {
@@ -123,6 +124,35 @@ describe("balanceGains (FR-21, Stage 08: 0 = original only, 1 = music only)", ()
     expect(balanceGains(makeMix({ balance: -1 }))).toEqual(
       balanceGains(makeMix({ balance: 0 })),
     );
+  });
+});
+
+describe("sfxMasterGain: the Sound drawer's switch + volume over sfxGain (P2-M10)", () => {
+  it("on, full volume → the shipped sfxGain", () => {
+    expect(sfxMasterGain(makeMix({ sfxEnabled: true, sfxVolume: 1 }))).toBeCloseTo(
+      config.sound.sfxGain,
+      10,
+    );
+  });
+
+  it("on, half volume → half the master gain", () => {
+    expect(sfxMasterGain(makeMix({ sfxEnabled: true, sfxVolume: 0.5 }))).toBeCloseTo(
+      config.sound.sfxGain * 0.5,
+      10,
+    );
+  });
+
+  it("the switch off mutes the whole timeline, whatever the volume", () => {
+    expect(sfxMasterGain(makeMix({ sfxEnabled: false, sfxVolume: 1 }))).toBe(0);
+    expect(sfxMasterGain(makeMix({ sfxEnabled: false, sfxVolume: 0.5 }))).toBe(0);
+  });
+
+  it("clamps a volume outside 0..1", () => {
+    expect(sfxMasterGain(makeMix({ sfxEnabled: true, sfxVolume: 1.5 }))).toBeCloseTo(
+      config.sound.sfxGain,
+      10,
+    );
+    expect(sfxMasterGain(makeMix({ sfxEnabled: true, sfxVolume: -1 }))).toBe(0);
   });
 });
 

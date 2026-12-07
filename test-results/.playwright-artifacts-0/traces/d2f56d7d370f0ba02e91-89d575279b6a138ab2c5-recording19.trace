@@ -1,0 +1,1 @@
+{"version":10,"type":"context-options","origin":"library","browserName":"","playwrightVersion":"1.65.1","options":{},"platform":"win32","wallTime":1796637420789,"monotonicTime":53225.646,"sdkLanguage":"javascript","title":"editor.spec.ts:143 › dragging a clip to a new position reorders and is one undo step"}
