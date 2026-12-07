@@ -2,6 +2,56 @@
 
 All notable changes to O Studio, newest first. Format follows Keep a Changelog loosely.
 
+## [0.21.0] — 2026-12-07 — P2-M9 Kinetic text, Details and end card
+
+### Added
+
+- **Details sheet** (`ui/components/DetailsDrawer.tsx`, ninth tool-row entry `Details`,
+  `grid-cols-8` → `grid-cols-9`): Title, Subtitle, Call to action and an optional logo
+  image — fields commit on blur exactly like the Text drawer (one field = one undo step),
+  microcopy states the rule ("Leave this empty and no text is added"). The logo imports
+  through `importFile` as media that is deliberately **not** batch footage: it never joins
+  `mediaIds`, the slots or the preview pool, and only `image/*` files are accepted.
+- **Text planner** (`engine/textPlan.ts`, pure + seeded): `planText` splits title +
+  subtitle + CTA into words (cap `kinetic.maxWords 6`), places each one on a real beat of
+  the build's grid from `kinetic.minStartSec 0.6` and always finishing before the card
+  takes the screen, with one seeded pick choosing the stride offset (ids `plan-word-i` —
+  byte-identical plans for identical inputs). Energy picks the tier (`0/40/75` →
+  `typewriter` every 4 beats / `slide` every 2 / `pop` every beat — energy scales the
+  intensity). The end card holds the trimmed title and CTA over the recipe's Outro section
+  (capped at `endCard.maxSec 4` seconds from the end) or the last `endCard.fallbackSec 2.5`
+  seconds when the plan has no sections. **Empty Details → `[]`, no recipe → `[]`, a recipe
+  that allows neither → `[]`** — nothing is ever invented. `endCardWindow(sections,
+  duration)` is the ONE window planner and renderer share; the planner reads sections,
+  grid and energy only, so slots, cuts and the beat grid are untouched.
+- **`TextItem.origin?: "plan"`** tags the planner's items (optional field — pre-M9 drafts
+  read as manual, no migration): rebuilds (`carryOver`, music re-snap) keep the user's
+  Text-drawer titles verbatim and re-derive the planned words from Details;
+  `BuildInputs.details` rides every rebuild (shuffle/style/resnap) and `restoreProject`
+  reconstructs it from the saved draft.
+- **Store actions** (`setDetails`, `setLogo`): a Details commit re-plans with `planText`
+  on the grid the edit is already cut to (`makeGrid` + the stored sections + the resolved
+  recipe) **without rebuilding** — a title edit never moves a slot, spends one undo step,
+  and syncs `buildInputs.details` so later shuffles re-plan from the same sheet; a
+  no-change pick spends nothing (the `setMix` rule). `setLogo(file|null)` imports an image
+  or clears the key, returning `{ ok, reason }`.
+- **End-card logo** (`render/logoCache.ts`): OPFS bytes decode once to an image
+  (`loadLogo` awaited by the export before its frame walk, `ensureLogo` kicked per preview
+  frame, failures memoized and never retried), drawn contained and centred by the shared
+  `drawTextLayer` behind the `logoActive` gate (logo set + resolved recipe's `endCard` +
+  the shared window) — preview and export draw the same bytes through the same layer, and
+  a logo-only card keeps the stage's text layer visible.
+- **Tests**: `tests/textPlan.test.ts` (nothing-invented for empty/whitespace/no-recipe,
+  every word on a beat and clear of the card, energy tiers, seeded determinism, card rows
+  and window rules, build integration including "Details never move a slot or the beat
+  grid"), `tests/textLayer.test.ts` (recording 2D context: empty Details clear and draw
+  nothing, an active item draws its string, the logo box is contain-fit inside the window
+  only and only when decoded, recipe/logo/window gates), `config.test.ts` kinetic +
+  end-card numbers, `tests/e2e/m9.spec.ts` (words + card from Details with a single-undo
+  revert, cleared Details → 0 items, export downloads a real MP4 with details and logo set).
+
+Verification: lint 0 · tsc 0 · unit 377/377 (30 files) · build 0 · e2e 42/42.
+
 ## [0.20.0] — 2026-12-06 — P2-M8 Velocity edits: slow → ramp → snap around the drop
 
 ### Added

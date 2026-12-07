@@ -178,3 +178,14 @@ export function scheduleDuck(
 // transition rule below and the hit accents into the single `project.sfx[]`
 // timeline both audio paths consume. FR-23 itself is unchanged: each slot's
 // `sfx` still sounds at its transition time (its slot's end).
+
+/**
+ * P2-M10 (Stage 06 "Sound drawer: add a Sound effects switch and volume"):
+ * the master multiplier every compiled effect plays at — the drawer's
+ * switch and volume against the shipped `config.sound.sfxGain`. 0 mutes
+ * the whole timeline, so both audio paths can skip scheduling outright;
+ * preview and export read it from the same MixSettings (Stage 13).
+ */
+export function sfxMasterGain(mix: MixSettings): number {
+  return mix.sfxEnabled ? config.sound.sfxGain * Math.min(1, Math.max(0, mix.sfxVolume)) : 0;
+}

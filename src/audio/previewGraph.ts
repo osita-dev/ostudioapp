@@ -12,7 +12,7 @@
  * the same").
  */
 import { config } from "@/config";
-import { balanceGains, scheduleDuck, type DuckSpan } from "@/audio/mix";
+import { balanceGains, sfxMasterGain, scheduleDuck, type DuckSpan } from "@/audio/mix";
 import { sfxVariant } from "@/engine/sfx";
 import { synthSfx } from "@/audio/synth";
 import type { MixSettings, SfxEvent } from "@/engine/types";
@@ -155,6 +155,11 @@ export class PreviewAudio {
     projectDuration: number,
   ): void {
     this.stopSfx();
+    // P2-M10: the Sound drawer's effects switch and volume gate the whole
+    // timeline here — off (or zero) schedules nothing, like the export's
+    // offline mix reads the same master (Stage 13: one mix decision).
+    const master = sfxMasterGain(this.mix);
+    if (master <= 0) return;
     const context = this.ensureContext();
     for (const event of events) {
       if (event.time <= origin || event.time >= projectDuration) continue;
@@ -171,7 +176,7 @@ export class PreviewAudio {
       }
       const source = context.createBufferSource();
       const gain = context.createGain();
-      gain.gain.value = config.sound.sfxGain * event.gain;
+      gain.gain.value = master * event.gain;
       source.buffer = buffer;
       source.connect(gain).connect(this.master ?? context.destination);
       source.start(when + (event.time - origin));

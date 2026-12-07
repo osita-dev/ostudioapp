@@ -446,7 +446,10 @@ export const config = {
    *   (0 = original only, 1 = music only; 0.5 hears both). The brief does
    *   not state a default — flagged call, DEFAULT, tuned in Stage 16.
    * - defaults: a fresh Project's MixSettings (ducking off by default; the
-   *   drawer's auto-ducking switch flips it on).
+   *   drawer's auto-ducking switch flips it on). P2-M10 adds the effects
+   *   switch (`sfxEnabled`, on — old drafts read the same default through
+   *   the draft schema) and `sfxVolume` 0..1 (1 = the shipped sfxGain
+   *   level); the drawer's Sound effects controls drive both.
    * - sfxGain: transition sound effects against the master bus (DEFAULT).
    * - peaksPerSec: resolution of the music peaks stored for the waveform row.
    * - waveformRowHeightPx: the timeline's music waveform row.
@@ -454,7 +457,7 @@ export const config = {
    */
   sound: {
     balanceWithMusic: 0.5,
-    defaults: { ducking: false, balance: 0, muteOriginal: false },
+    defaults: { ducking: false, balance: 0, muteOriginal: false, sfxEnabled: true, sfxVolume: 1 },
     sfxGain: 0.8,
     /**
      * P2-M3: how many seeded variants each synthesised sound ships — every

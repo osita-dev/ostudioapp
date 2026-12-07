@@ -4,11 +4,12 @@
  * export, and nothing is invented when Details are empty.
  *
  * The planner's timing math is unit-proven (tests/textPlan.test.ts) and the
- * draw code is unit-proven against a recording context (tests/textLayer
- *.test.ts) — the layer is ONE function fed to preview and export by the
- * stage, so these flows prove the sheet → store → planner → project wiring,
- * the single-undo-step rule, and the export walking the frames with the card
- * on them. Photos only + Promo (a kinetic + end-card recipe): no analysis.
+ * draw code is unit-proven against a recording context
+ * (tests/textLayer.test.ts) — the layer is ONE function fed to preview and
+ * export by the stage, so these flows prove the sheet → store → planner →
+ * project wiring, the single-undo-step rule, and the export walking the
+ * frames with the card on them. Photos only + Promo (kinetic + card): no
+ * analysis.
  */
 import { expect, test, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
@@ -64,7 +65,7 @@ test("Details place words and an end card; one undo reverts them", async ({ page
   const count = await items.count();
   expect(count).toBeGreaterThan(3); // kinetic words + the card's title row
   // The card holds the whole title; the words popped pieces of it earlier.
-  await expect(items).toContainText("Big Summer Sale");
+  await expect(items.filter({ hasText: "Big Summer Sale" })).toHaveCount(1);
 
   // One undo (from the editor) reverts the single committed field: words
   // and card both vanish because the planner had nothing to plan.

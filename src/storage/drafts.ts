@@ -86,6 +86,10 @@ const mixSchema = z.object({
   ducking: z.boolean(),
   balance: z.number(),
   muteOriginal: z.boolean(),
+  // P2-M10: drafts saved before the effects switch predate these keys —
+  // the defaults keep their sound exactly as it was (on, shipped level).
+  sfxEnabled: z.boolean().default(true),
+  sfxVolume: z.number().default(1),
 });
 
 const textItemSchema = z.object({

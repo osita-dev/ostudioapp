@@ -335,6 +335,47 @@ No git run by the agent; all work uncommitted.)*
 **Done when:** words pop on beats from the user's Details, the end card renders in preview
 and export, and nothing is invented when Details are empty.
 
+*(New `tests/textPlan.test.ts` (17 tests), `tests/textLayer.test.ts` (7 tests) and
+`tests/e2e/m9.spec.ts` (3 flows), `config.test.ts` kinetic/end-card numbers + suite:
+lint 0 · tsc 0 · unit 377/377 (30 files) · build 0 · e2e 42/42, 2026-12-07. All done-when
+lines met: the Details sheet's Title/Subtitle/CTA split into words that pop on real beats
+of the build's grid (unit-pinned: every start is a grid beat, stride and animation come
+from the energy tier, one seeded pick sets the offset, identical inputs give byte-identical
+plans), the end card holds the trimmed title and CTA over the recipe's Outro with the logo
+drawn contained/centred by the SAME `drawTextLayer` the preview and the export both call —
+`logoActive` gates it on logo + recipe `endCard` + the shared `endCardWindow`, the export
+awaits `loadLogo` before its frame walk so the card never misses the logo, and the m9 e2e
+walks an export to a real MP4 with details + logo set — and empty Details ({} or
+whitespace) plan to `[]` everywhere: no words, no card rows, the drawing context sees only
+`clearRect`, while a logo-only card draws the logo and invents no words; a Details commit
+re-plans through `planText` WITHOUT rebuilding (the e2e shows a single undo step restoring
+both the empty Details and the empty Text drawer).
+**DEFAULTS flagged for the owner:** the sheet exposes **three** text fields — Title,
+Subtitle and Call to action (the addendum's "title, subtitle or call to action" read as
+its own two type fields, both kept live); the **subtitle is kinetic-only** (the addendum
+names the card as "title, call to action and logo", so the subtitle never appears on the
+card); kinetic words come from title + subtitle + CTA in that order, capped at
+`maxWords 6`, starting no earlier than `minStartSec 0.6`, all at the single row
+`position {x .5, y .72}`; energy tiers `0/40/75` → `typewriter` (4-beat stride, 3-beat
+show) / `slide` (2/2) / `pop` (1/1); card rows title `y .46` (pop) and CTA `y .6` (slide)
+with the defaults' font/colour, logo centred at `y .3`, `heightRatio .14`,
+`maxWidthRatio .6`; card window = Outro capped at `maxSec 4` seconds from the end, or the
+last `fallbackSec 2.5` seconds with no sections; the planner **re-derives on every
+rebuild** (shuffle/style/music re-snap), so edits made to a planned item in the Text drawer
+are replaced on the next rebuild — the user's own (un-tagged) titles are preserved verbatim;
+each committed field is one undo step (Text-drawer blur rule); the logo shows only on the
+end card, is image-only (PNG/JPG/WebP), is never batch footage, and shows no thumbnail in
+the sheet (a "Logo added" row); a logo that fails to decode is remembered for the session;
+**Details is the 9th tool-row button** (`grid-cols-9`) — P2-M10 adapts the row again for
+Type + Energy; no-recipe (Phase 1) projects never plan and never draw a card; preview may
+miss the logo for its first frames until the lazy decode lands (the export awaits it, so the
+export never does).
+LATER: subtitle on the end card; word-level positions/timing beyond the single row and the
+tier stride; a logo outside the card (watermark is explicitly out); word count adapted to
+title length beyond the `maxWords 6` cap; re-planning only the changed field; logo
+thumbnail preview and media cleanup when a logo is removed. No git run by the agent; all
+work uncommitted.)*
+
 ## P2-M10 — UI
 
 Stage 06 complete: Type drawer in the tool row (recipes + flavors + description, rebuilds

@@ -218,6 +218,16 @@ export interface MixSettings {
   ducking: boolean;
   balance: number; // 0 = original only, 1 = music only
   muteOriginal: boolean; // the double-tick
+  /**
+   * P2-M10 (Stage 06 "Sound drawer: add a Sound effects switch and volume"):
+   * the user's runtime gate over the compiled `project.sfx[]` timeline — off
+   * silences effects at preview AND export; `sfxVolume` (0..1) scales them
+   * against `config.sound.sfxGain`. The recipe's own `sound.sfxEnabled`
+   * stays the build-time flag that puts events on the timeline at all;
+   * this switch mutes whatever the recipe placed.
+   */
+  sfxEnabled: boolean;
+  sfxVolume: number;
 }
 
 export interface TextItem {
