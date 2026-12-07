@@ -2,6 +2,67 @@
 
 All notable changes to O Studio, newest first. Format follows Keep a Changelog loosely.
 
+## [0.22.0] — 2026-12-07 — P2-M10 Stage 06 complete: Type, Energy, section markers, effects
+
+### Added
+
+- **Type drawer** (`ui/components/TypeDrawer.tsx`, tool-row button 1 of 11, icon
+  `ListVideo`): Auto first, then all eight recipes with their one-line descriptions and
+  their flavor chips — one tap picks a recipe (or recipe + flavor) and re-plans the
+  unlocked slots through `setVideoType` on the seams shuffle and Style already use (locks
+  and `keepOrder` ride along, `carryOver` keeps what survives, the seed is NOT re-rolled,
+  and picking what is already set spends no step — the M8 rule). The sheet closes on a
+  pick (Flow F) and reads `project.recipeId`/`flavorId`, so undo restores the chips with
+  the project. Stage 06 microcopy rides along: "Auto picked {label} for this video.
+  Change it anytime" under the hint picker, and "Add music for beat-synced cuts" when the
+  picked recipe is music-required and no track is attached (the line P2-M6 deferred here).
+- **Energy on both surfaces**: new store state `energy: number | null` (null = follow the
+  selected recipe's default; a fresh batch resets it) feeds `buildProject` at Build, the
+  length sheet's slider (Calm → Hype, under Video Type) and the new **Energy drawer**
+  (`EnergyDrawer.tsx`, button 2, icon `Zap`). In the editor one commit rebuilds the
+  unlocked slots through `setEnergy` — one undo step — and the sheet stays open
+  afterwards (the Sound drawer's A/B rule); it reads `Project.energy`, so undo restores
+  the slider with the project. A flavor pick carries the flavor's `baseStyleId`; a
+  type-only pick keeps the current style.
+- **Tool row of eleven** (`EditorScreen`): Type and Energy lead the existing nine;
+  `grid-cols-6 lg:grid-cols-11` lays out two rows under lg and one row above it (flagged
+  layout call).
+- **Timeline section markers** (`Timeline.tsx`): a `pointer-events-none` z-20 layer draws
+  a 1 px line plus a 9 px uppercase label per planned section — Hook, Build, Peak,
+  Breathe, Body, Outro, mapped from the role (stored sections carry no labels). Phase 1
+  builds resolve no recipe and show no markers; taps, locks and trims underneath are
+  untouched and the playhead still crosses above at z-30.
+- **Sound effects switch + volume** (Sound drawer, between Balance and Auto-ducking):
+  `MixSettings.sfxEnabled` / `sfxVolume` (0..1, clamped like balance) with defaults
+  `true` / `1` in `config.sound.defaults`; `sfxMasterGain(mix)` in `audio/mix.ts` is the
+  ONE master both audio paths read — `previewGraph.startSfx` skips scheduling at 0 and
+  scales every event by it, `offlineMix` does the same for export (Stage 13: preview =
+  export). The volume slider dims while the switch is off, and the `mixSchema` defaults
+  keep pre-M10 drafts loading unchanged.
+- **Shuffle note**: "Shuffle keeps the {label} style" under the Shuffle button, shown
+  whenever the project resolves a recipe.
+- **Music microcopy**: "Add music for beat-synced cuts" in the Music drawer's empty state.
+- **Tests**: `tests/e2e/m10.spec.ts` — one full Stage 06 sweep at each of the three sizes
+  (phone 390 / tablet 834 / desktop 1280): eleven tool buttons with the two-row/one-row
+  layout, the sheet's Calm/Hype and its dragged Energy riding into the build, the Auto
+  note, all recipes + flavors, type pick → Breathe joins the markers (5), flavor pick →
+  Peak (4), one undo back to the slideshow's 3, Energy drag + undo with the sheet staying
+  open, sfx switch + volume each one undo step with a blocked click spending none, the
+  Shuffle note and both music microcopies; `mix.test.ts` gains four `sfxMasterGain` cases
+  (on / half volume / off / clamped) and the new fields in `makeMix`; `config.test.ts`
+  pins the new sound defaults.
+
+### Fixed
+
+- **Analysis Cancel could hide under the length sheet** (`PickerScreen`): the sheet grew
+  with the Energy row and its top edge (y ≈ 370 at 1280×720) landed exactly on the
+  centered Cancel button — a real tap hit the sheet header instead, and Playwright's
+  click hung the analysis spec until timeout. With the sheet open the progress block now
+  centers in the space above it (`pb-[50vh]`), restoring M4's "Cancel stays clickable"
+  (probe-verified: the hit-test at the button's centre returns the button again).
+
+Verification: lint 0 · tsc 0 · unit 381/381 (30 files) · build 0 · e2e 45/45.
+
 ## [0.21.0] — 2026-12-07 — P2-M9 Kinetic text, Details and end card
 
 ### Added

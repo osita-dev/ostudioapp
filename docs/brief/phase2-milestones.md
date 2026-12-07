@@ -386,6 +386,54 @@ Stage 06 microcopy — tool-row layout adapted for the two new buttons.
 **Done when:** every Stage 06 control works in e2e at the three sizes, each action is one
 undo step, and the Phase 1 suite stays green.
 
+*(New `tests/e2e/m10.spec.ts` (three size sweeps), four `sfxMasterGain` cases in
+`tests/mix.test.ts` and the sound-defaults extension in `tests/config.test.ts`, suite:
+lint 0 · tsc 0 · unit 381/381 (30 files) · build 0 · e2e 45/45, 2026-12-07. All
+done-when lines met: **every Stage 06 control works in e2e at the three sizes** — each
+sweep runs the whole surface at phone 390 / tablet 834 / desktop 1280: the eleven-button
+tool row (two rows under lg, one row above), the sheet's Energy slider with its
+Calm/Hype ends and a dragged value that rides into the build, the Type drawer (Auto note
+"Auto picked Slideshow for this video. Change it anytime", all eight recipes with
+descriptions and flavor chips, type pick → Breathe joins the markers = 5 sections,
+flavor pick → Peak = 4, music note on the music-required recipe), the Energy drawer
+(drag changes the value, the sheet stays open, one undo restores it), the Sound drawer's
+effects switch and volume, the section markers (Hook/Body/Outro at 3), the Shuffle note
+and the music microcopy — and **each action is one undo step** (every change asserts
+close → single `undo` → reopen shows the previous state; the disabled effects-volume
+click adds no step, proven by one undo landing back on "on") — while **the Phase 1
+suite stays green** (42-e2e baseline + 3 new, 377-unit baseline + 4, lint/tsc/build 0).
+The new e2e also caught a real regression: the Energy row made the length sheet tall
+enough to cover the analysis phase's centered Cancel button (the hit-test at its centre
+returned the sheet header, so a real tap would have missed too) — with the sheet open
+the progress block now centers above it (`PickerScreen` `pb-[50vh]`, probe-verified).
+**DEFAULTS flagged for the owner:** the tool row puts **Type and Energy first** (icons
+`ListVideo`/`Zap`) and lays out **two rows of 6/5 under lg (1024 px), one row of eleven
+above it**; on the sheet an untouched Energy shows the selected recipe's default and
+**Auto shows the neutral `config.recipes.defaultEnergy` 50** before Build (the picker's
+own recipe still applies at Build); post-build Type/Flavor/Energy picks rebuild the
+unlocked slots on the shuffle/Style seams with the **seed kept** and `keepOrder`/locks
+riding, a **flavor pick wins the style** (it sets its `baseStyleId`) while a type-only
+pick keeps the current style, and picking what is set spends no step; the **Type drawer
+closes on a pick** (Flow F) while the **Energy drawer stays open** (A/B rule); markers
+are a **1 px `bg-white/40` line + `text-[9px]` uppercase stage-name label at the
+bottom-left** of a pointer-events-none z-20 layer, named from the **role**
+(Hook/Build/Peak/Breathe/Body/Outro — recipe section labels are not shown) and only
+when sections exist; sound effects default **on at 100 %** (`sfxEnabled true`,
+`sfxVolume 1`; the volume slider is disabled while off and stores 0..1 while showing a
+percent, like balance); microcopy wording — "Auto picked {label} for this video. Change
+it anytime", "Add music for beat-synced cuts" (both the Type drawer's music-required
+hint and the Music drawer's empty state), "Shuffle keeps the {label} style", "Re-plans
+the unlocked clips — locked ones keep their edit.", "Whooshes, pops and hits on the
+cuts."; the Type drawer's list scrolls at `max-h-[60vh]` and its flavor chips stay
+tappable under Auto (one tap = type + flavor in one action); the Energy drawer shows the
+raw 0..100 number with no unit.
+LATER: section-marker labels on hover and click-to-seek; role-level testids repeat for
+the ≥45 s Build/Peak section repeats (assertions stick to single-instance roles);
+preset Energy chips (Calm/Normal/Hype); a value readout on the sheet's slider; opening
+the length options list during analysis can still let the sheet reach the progress
+block (pre-existing M5 edge — the fix here covers the default closed sheet). No git run
+by the agent; all work uncommitted.)*
+
 ## P2-M11 — Manual editing (Fixed to beat / Free, clip-window picker)
 
 The second step of the model — everything the engine did becomes editable
